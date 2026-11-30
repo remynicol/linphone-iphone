@@ -128,6 +128,15 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent "$package" "$RUNNER_TEMP/qualification/linphone-sdk-swift-ios.zip"
           xcodebuild -project LinphoneApp.xcodeproj -resolvePackageDependencies -scheme Linphone -derivedDataPath "$RUNNER_TEMP/derived" 2>&1 | tee "$RUNNER_TEMP/qualification/package-resolution.log"
           ! grep -F 'Fetching from https://github.com/BelledonneCommunications/linphone-sdk-swift-ios' "$RUNNER_TEMP/qualification/package-resolution.log"
+      - name: Restore Xcode build cache
+        id: xcode-cache
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/derived/Build
+          key: ios-xcode-build-v1-macos26-xcode265-arm64-${{ env.SDK_SHA }}-${{ env.APP_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ios-xcode-build-v1-macos26-xcode265-arm64-${{ env.SDK_SHA }}-${{ env.APP_SHA }}-
       - name: Build simulator application
         id: build-sim
         run: |
@@ -141,6 +150,7 @@ jobs:
           test -d "$app"
           ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/qualification/linphone-ios-simulator-arm64.zip"
       - name: Build unsigned physical-device application
+        id: build-device
         if: always() && steps.prepare.outcome == 'success'
         run: |
           set -euxo pipefail
@@ -214,6 +224,13 @@ jobs:
       - name: Capture final simulator screenshot
         if: always() && steps.boot.outcome == 'success'
         run: xcrun simctl io "$SIM_UDID" screenshot "$RUNNER_TEMP/qualification/simulator.png" || true
+      - name: Save Xcode build cache even if qualification tests fail
+        if: always() && (steps.build-sim.outcome == 'success' || steps.build-device.outcome == 'success') && steps.xcode-cache.outputs.cache-primary-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/derived/Build
+          key: ${{ steps.xcode-cache.outputs.cache-primary-key }}
       - name: Upload SDK and application binaries
         if: always()
         uses: actions/upload-artifact@v4
