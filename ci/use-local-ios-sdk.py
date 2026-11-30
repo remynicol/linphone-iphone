@@ -57,6 +57,16 @@ insert_once(products, products +
     f'\t\t\tpackage = {package_id} /* XCLocalSwiftPackageReference "linphone-sdk-swift-ios" */;\n'
     "\t\t\tproductName = linphonesw;\n"
     "\t\t};\n")
+# SwiftPM links the linphonesw product into this hosted bundle, but the
+# native linphone framework is not re-exported by that product. Link it
+# directly using the PackageFrameworks search paths supplied by Xcode.
+for config_id, config_name in (('C6E408B62F8E1A33003E0F8C', 'Debug'),
+                               ('C6E408B72F8E1A33003E0F8C', 'Release')):
+    settings = (f"\t\t{config_id} /* {config_name} */ = {{\n"
+                "\t\t\tisa = XCBuildConfiguration;\n"
+                "\t\t\tbuildSettings = {\n")
+    insert_once(settings, settings +
+        '\t\t\t\tOTHER_LDFLAGS = ("$(inherited)", "-framework", linphone);\n')
 project.write_text(text)
 resolved = pathlib.Path("LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
 pins = json.loads(resolved.read_text())

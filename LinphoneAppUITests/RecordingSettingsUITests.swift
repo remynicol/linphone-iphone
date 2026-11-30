@@ -63,7 +63,37 @@ final class RecordingSettingsUITests: XCTestCase {
         XCTAssertTrue(menu.waitForExistence(timeout: 10) && menu.isHittable, app.debugDescription)
         menu.tap()
         visibleText("Settings").tap()
-        visibleText("Calls").tap()
+
+        // The underlying Contacts screen still contains a Calls tab. The
+        // settings accordion is the upper row, and its tap gesture is on
+        // the full HStack rather than on the accessibility text.
+        let deadline = Date().addingTimeInterval(10)
+        let headers = app.staticTexts.matching(NSPredicate(format: "label == %@", "Calls"))
+        let frame = app.frame
+        var opened = false
+        repeat {
+            if let header = headers.allElementsBoundByIndex.first(where: {
+                $0.exists && $0.isHittable && $0.frame.midY < frame.minY + frame.height * 0.5
+            }) {
+                let arrow = app.images["caret-down"].allElementsBoundByIndex.first(where: {
+                    $0.exists && abs($0.frame.midY - header.frame.midY) < 20
+                })
+                if let arrow = arrow {
+                    // Tap the actual disclosure row at its arrow, not the
+                    // bottom tab or a potentially stale StaticText element.
+                    let point = arrow.frame
+                    app.coordinate(withNormalizedOffset: CGVector(
+                        dx: (point.midX - frame.minX) / frame.width,
+                        dy: (point.midY - frame.minY) / frame.height)).tap()
+                } else {
+                    header.tap()
+                }
+                opened = toggle("Automatically start recording calls").waitForExistence(timeout: 3)
+                if opened { break }
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        } while Date() < deadline
+        XCTAssertTrue(opened, app.debugDescription)
     }
 
     private func toggle(_ text: String) -> XCUIElement {
@@ -81,7 +111,13 @@ final class RecordingSettingsUITests: XCTestCase {
         if back.exists && back.isHittable { back.tap() }
         else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.10)).tap() }
         let contacts = app.buttons["bottom_bar_contacts_button"]
-        XCTAssertTrue(contacts.waitForExistence(timeout: 10), app.debugDescription)
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
+            if contacts.exists && contacts.isHittable &&
+                !toggle("Automatically start recording calls").exists { return }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        XCTFail("Settings did not close after saving: \(app.debugDescription)")
     }
 
     func testDependentSettingAndPersistence() {
