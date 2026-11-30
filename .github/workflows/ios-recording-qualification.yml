@@ -13,7 +13,7 @@ jobs:
     env:
       SDK_SHA: ee92e9e8c084d2a19640a8c7411dddbd3543ee36
       APP_SHA: 5065754c900045a091c82e6e5cbfe57c5b325f9b
-      CCACHE_DIR: ${{ runner.temp }}/linphone-ccache
+      CCACHE_DIR: /Users/runner/.cache/linphone-ccache
       CCACHE_MAXSIZE: 3G
       CMAKE_BUILD_PARALLEL_LEVEL: 3
       HOMEBREW_NO_AUTO_UPDATE: 1
