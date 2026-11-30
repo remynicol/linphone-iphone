@@ -4,7 +4,7 @@ final class RecordingSettingsUITests: XCTestCase {
     let app = XCUIApplication()
 
     private func start() {
-        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         // Use the existing MDM test hook to provision a throwaway loopback account.
         let xml = """
         <?xml version="1.0" encoding="UTF-8"?>
@@ -29,29 +29,41 @@ final class RecordingSettingsUITests: XCTestCase {
             let button = app.buttons[identifier]
             if button.waitForExistence(timeout: 5) { button.tap() }
         }
-        let calls = app.buttons["bottom_bar_calls_button"]
+        // The Calls tab has no stable identifier in this build. Wait for the
+        // actual menu used by this test and the observed Contacts tab.
+        let menu = app.buttons["list"]
+        let contacts = app.buttons["bottom_bar_contacts_button"]
         let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let deadline = Date().addingTimeInterval(30)
-        while Date() < deadline && !calls.exists {
+        while Date() < deadline && !(menu.exists && menu.isHittable && contacts.exists) {
             for prefix in ["Share All", "Allow", "Continue", "OK"] {
                 let button = system.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
                 if button.exists { button.tap(); break }
             }
-            _ = calls.waitForExistence(timeout: 1)
+            _ = menu.waitForExistence(timeout: 1)
         }
-        XCTAssertTrue(calls.exists, app.debugDescription)
+        XCTAssertTrue(menu.exists && menu.isHittable && contacts.exists, app.debugDescription)
+    }
+
+    private func visibleText(_ label: String, timeout: TimeInterval = 10) -> XCUIElement {
+        let query = app.staticTexts.matching(NSPredicate(format: "label == %@", label))
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if let element = query.allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable }) {
+                return element
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        } while Date() < deadline
+        XCTFail("No visible text for \(label): \(app.debugDescription)")
+        return query.firstMatch
     }
 
     private func openCallSettings() {
         let menu = app.buttons["list"]
-        if menu.exists && menu.isHittable { menu.tap() }
-        else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.11)).tap() }
-        let settings = app.staticTexts["Settings"].firstMatch
-        XCTAssertTrue(settings.waitForExistence(timeout: 10), app.debugDescription)
-        settings.tap()
-        let calls = app.staticTexts["Calls"].firstMatch
-        XCTAssertTrue(calls.waitForExistence(timeout: 10), app.debugDescription)
-        calls.tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 10) && menu.isHittable, app.debugDescription)
+        menu.tap()
+        visibleText("Settings").tap()
+        visibleText("Calls").tap()
     }
 
     private func toggle(_ text: String) -> XCUIElement {
@@ -68,7 +80,8 @@ final class RecordingSettingsUITests: XCTestCase {
         let back = app.images["caret-left"].firstMatch
         if back.exists && back.isHittable { back.tap() }
         else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.10)).tap() }
-        XCTAssertTrue(app.buttons["bottom_bar_calls_button"].waitForExistence(timeout: 10))
+        let contacts = app.buttons["bottom_bar_contacts_button"]
+        XCTAssertTrue(contacts.waitForExistence(timeout: 10), app.debugDescription)
     }
 
     func testDependentSettingAndPersistence() {

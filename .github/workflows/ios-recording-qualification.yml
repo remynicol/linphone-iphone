@@ -2,7 +2,11 @@ name: iOS recording qualification (pinned SDK and app)
 on:
   push:
     branches: [feature/stereo-recording]
-    paths: ['.github/workflows/ios-recording-qualification.yml']
+    paths:
+      - '.github/workflows/ios-recording-qualification.yml'
+      - 'ci/**'
+      - 'LinphoneAppTests/**'
+      - 'LinphoneAppUITests/**'
   workflow_dispatch:
 permissions:
   contents: read

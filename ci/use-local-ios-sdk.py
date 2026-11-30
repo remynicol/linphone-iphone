@@ -29,6 +29,34 @@ local = ('/* Begin XCLocalSwiftPackageReference section */\n'
          '/* End XCLocalSwiftPackageReference section */\n\n')
 text = text.replace(anchor, local + anchor)
 assert "linphone-sdk-swift-ios.git" not in text
+# The hosted qualification tests call the SDK C API directly. Imports alone
+# do not link the native symbols: give the unit-test bundle its own package
+# product dependency and Frameworks build-file entry, only in this CI checkout.
+test_product_id = "A8C6F6000000000000000001"
+test_build_id = "A8C6F6000000000000000002"
+assert test_product_id not in text and test_build_id not in text
+def insert_once(anchor, replacement):
+    global text
+    assert text.count(anchor) == 1, anchor
+    text = text.replace(anchor, replacement, 1)
+insert_once("/* Begin PBXBuildFile section */\n",
+    "/* Begin PBXBuildFile section */\n"
+    f"\t\t{test_build_id} /* linphonesw in Frameworks */ = "
+    f"{{isa = PBXBuildFile; productRef = {test_product_id} /* linphonesw */; }};\n")
+frameworks = ("\t\tC6E408AC2F8E1A33003E0F8C /* Frameworks */ = {\n"
+              "\t\t\tisa = PBXFrameworksBuildPhase;\n"
+              "\t\t\tbuildActionMask = 2147483647;\n"
+              "\t\t\tfiles = (\n")
+insert_once(frameworks, frameworks + f"\t\t\t\t{test_build_id} /* linphonesw in Frameworks */,\n")
+target = "\t\t\tname = LinphoneAppTests;\n\t\t\tpackageProductDependencies = (\n"
+insert_once(target, target + f"\t\t\t\t{test_product_id} /* linphonesw */,\n")
+products = "/* Begin XCSwiftPackageProductDependency section */\n"
+insert_once(products, products +
+    f"\t\t{test_product_id} /* linphonesw */ = {{\n"
+    "\t\t\tisa = XCSwiftPackageProductDependency;\n"
+    f'\t\t\tpackage = {package_id} /* XCLocalSwiftPackageReference "linphone-sdk-swift-ios" */;\n'
+    "\t\t\tproductName = linphonesw;\n"
+    "\t\t};\n")
 project.write_text(text)
 resolved = pathlib.Path("LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
 pins = json.loads(resolved.read_text())
