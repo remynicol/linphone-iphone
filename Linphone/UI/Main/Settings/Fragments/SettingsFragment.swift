@@ -177,6 +177,19 @@ struct SettingsFragment: View {
 										
 										Toggle("settings_calls_auto_record_title", isOn: $settingsViewModel.autoRecord)
 											.default_text_style_700(styleSize: 15)
+
+										Toggle(isOn: $settingsViewModel.separateCallRecordingChannels) {
+											VStack(alignment: .leading, spacing: 2) {
+												Text(String(localized: "settings_calls_separate_recording_channels_title", defaultValue: "Separate audio channels"))
+													.default_text_style_700(styleSize: 15)
+												Text(String(localized: "settings_calls_separate_recording_channels_subtitle",
+															defaultValue: "Record your voice on the left channel and the remote voice on the right, starting with the next call."))
+													.foregroundColor(Color.grayMain2c500)
+													.default_text_style(styleSize: 14)
+											}
+											.fixedSize(horizontal: false, vertical: true)
+										}
+										.disabled(!settingsViewModel.autoRecord)
 										
 										/*
 										Button {
