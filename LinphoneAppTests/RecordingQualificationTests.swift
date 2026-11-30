@@ -135,11 +135,15 @@ final class RecordingQualificationTests: XCTestCase {
         try? FileManager.default.removeItem(at: output)
         linphone_call_params_set_record_file(params, output.path)
         let outgoing = try XCTUnwrap(linphone_core_invite_address_with_params(local, destination, params))
+        _ = linphone_call_ref(outgoing)
+        defer { linphone_call_unref(outgoing) }
         let cores = [local, remote]
         guard waitFor(cores, seconds: 15, condition: {
             linphone_core_get_current_call(remote) != nil
         }) else { XCTFail("No incoming SIP call"); return }
         let incoming = try XCTUnwrap(linphone_core_get_current_call(remote))
+        _ = linphone_call_ref(incoming)
+        defer { linphone_call_unref(incoming) }
         let answer = try XCTUnwrap(linphone_core_create_call_params(remote, incoming))
         defer { linphone_call_params_unref(answer) }
         linphone_call_params_enable_video(answer, 0)
