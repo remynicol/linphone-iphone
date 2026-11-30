@@ -134,6 +134,7 @@ jobs:
           set -euxo pipefail
           xcodebuild -project LinphoneApp.xcodeproj -scheme Linphone -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/derived" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=x86_64 \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
             build 2>&1 | tee "$RUNNER_TEMP/qualification/simulator-build.log"
           app="$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/LinphoneApp.app"
@@ -179,6 +180,7 @@ jobs:
             -destination "platform=iOS Simulator,id=$SIM_UDID" -derivedDataPath "$RUNNER_TEMP/derived" \
             -parallel-testing-enabled NO -only-testing:LinphoneAppTests/RecordingQualificationTests \
             -resultBundlePath "$RUNNER_TEMP/qualification/SDK-recording.xcresult" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=x86_64 \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
             2>&1 | tee "$RUNNER_TEMP/qualification/sdk-tests.log"
       - name: Collect and analyze synthetic recordings
@@ -206,6 +208,7 @@ jobs:
             -destination "platform=iOS Simulator,id=$SIM_UDID" -derivedDataPath "$RUNNER_TEMP/derived" \
             -parallel-testing-enabled NO -only-testing:LinphoneAppUITests/RecordingSettingsUITests \
             -resultBundlePath "$RUNNER_TEMP/qualification/Recording-UI.xcresult" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=x86_64 \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
             2>&1 | tee "$RUNNER_TEMP/qualification/ui-tests.log"
       - name: Capture final simulator screenshot
