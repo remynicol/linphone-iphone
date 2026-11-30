@@ -11,7 +11,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 300
     env:
-      SDK_SHA: ee92e9e8c084d2a19640a8c7411dddbd3543ee36
+      SDK_SHA: 1396b27dda9353251fa802c1f3597c4d7536557f
       APP_SHA: 5065754c900045a091c82e6e5cbfe57c5b325f9b
       CCACHE_DIR: /Users/runner/.cache/linphone-ccache
       CCACHE_MAXSIZE: 3G
@@ -78,6 +78,17 @@ jobs:
           git config submodule.bcg729.url https://gitlab.linphone.org/BC/public/bcg729.git
           git config submodule.bcmatroska2.url https://gitlab.linphone.org/BC/public/bcmatroska2.git
           git submodule update --init --recursive --jobs 4
+          # Preserve HOME in upstream's otherwise sanitized child CMake environment.
+          # This local CI adjustment does not change the contribution source revision.
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("cmake/TasksIOS.cmake")
+          s = p.read_text()
+          old = 'COMMAND env -i "PATH=$ENV{PATH}"'
+          new = old + ' "HOME=$ENV{HOME}" "HOMEBREW_NO_AUTO_UPDATE=1"'
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, new))
+          PY
           export CCACHE_BASEDIR="$RUNNER_TEMP/linphone-sdk"
           ccache --zero-stats
           cmake --preset=ios-sdk -G Ninja -B spm-ios \
