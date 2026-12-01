@@ -73,7 +73,7 @@ struct SettingsAdvancedCallFragment: View {
 										Text(String(localized: "settings_calls_separate_recording_channels_title", defaultValue: "Separate audio channels"))
 											.default_text_style_700(styleSize: 15)
 										Text(String(localized: "settings_calls_separate_recording_channels_subtitle",
-													defaultValue: "Record your voice on the left and the remote voice on the right, for manual or automatic recording, starting with the next call."))
+													defaultValue: "Your voice on the left, the remote voice on the right."))
 											.foregroundColor(Color.grayMain2c500)
 											.default_text_style(styleSize: 14)
 									}
