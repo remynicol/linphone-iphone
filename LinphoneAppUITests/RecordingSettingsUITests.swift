@@ -204,7 +204,7 @@ final class RecordingSettingsUITests: XCTestCase {
         openAdvancedCalls(french: true)
         XCTAssertTrue(stereo.waitForExistence(timeout: 10), app.debugDescription)
         // The switch's label may combine the title and explanatory text.
-        let explanation = "Votre voix à gauche et celle de votre correspondant à droite, en enregistrement manuel ou automatique, à partir du prochain appel."
+        let explanation = "Votre voix à gauche, celle du correspondant à droite."
         let subtitle = app.staticTexts.matching(NSPredicate(format: "label == %@", explanation)).firstMatch
         for _ in 0..<4 {
             if stereo.isHittable && app.frame.contains(stereo.frame) { break }

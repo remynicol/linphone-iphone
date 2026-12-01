@@ -535,7 +535,7 @@
 "settings_calls_adaptive_rate_control_title" = "Adaptive rate control";
 "settings_calls_auto_record_title" = "Automatically start recording calls";
 "settings_calls_separate_recording_channels_title" = "Separate audio channels";
-"settings_calls_separate_recording_channels_subtitle" = "Record your voice on the left and the remote voice on the right, for manual or automatic recording, starting with the next call.";
+"settings_calls_separate_recording_channels_subtitle" = "Your voice on the left, the remote voice on the right.";
 "settings_calls_calibrate_echo_canceller_done" = "%@ ms";
 "settings_calls_calibrate_echo_canceller_done_no_echo" = "no echo";
 "settings_calls_calibrate_echo_canceller_failed" = "failed";
