@@ -135,7 +135,7 @@ final class RecordingSettingsUITests: XCTestCase {
     }
 
     private func leaveAdvancedCalls(french: Bool = false) {
-        let back = app.images["caret-left"].allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable })
+        let back = app.images.matching(identifier: "caret-left").allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable })
         if let back = back { back.tap() }
         else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.10)).tap() }
         let automatic = toggle(french ? "Enregistrement automatique des appels" : "Automatically start recording calls")
