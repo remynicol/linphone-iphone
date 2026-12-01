@@ -3,8 +3,8 @@ import XCTest
 final class RecordingSettingsUITests: XCTestCase {
     let app = XCUIApplication()
 
-    private func start() {
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+    private func start(french: Bool = false) {
+        app.launchArguments = ["-AppleLanguages", french ? "(fr)" : "(en)", "-AppleLocale", french ? "fr_FR" : "en_US"]
         // Use the existing MDM test hook to provision a throwaway loopback account.
         let xml = """
         <?xml version="1.0" encoding="UTF-8"?>
@@ -36,7 +36,7 @@ final class RecordingSettingsUITests: XCTestCase {
         let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let deadline = Date().addingTimeInterval(30)
         while Date() < deadline && !(menu.exists && menu.isHittable && contacts.exists) {
-            for prefix in ["Share All", "Allow", "Continue", "OK"] {
+            for prefix in ["Share All", "Allow", "Continue", "OK", "Tout partager", "Autoriser", "Continuer", "Partager"] {
                 let button = system.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
                 if button.exists { button.tap(); break }
             }
@@ -58,17 +58,17 @@ final class RecordingSettingsUITests: XCTestCase {
         return query.firstMatch
     }
 
-    private func openCallSettings() {
+    private func openCallSettings(french: Bool = false) {
         let menu = app.buttons["list"]
         XCTAssertTrue(menu.waitForExistence(timeout: 10) && menu.isHittable, app.debugDescription)
         menu.tap()
-        visibleText("Settings").tap()
+        visibleText(french ? "Paramètres" : "Settings").tap()
 
         // The underlying Contacts screen still contains a Calls tab. The
         // settings accordion is the upper row, and its tap gesture is on
         // the full HStack rather than on the accessibility text.
         let deadline = Date().addingTimeInterval(10)
-        let headers = app.staticTexts.matching(NSPredicate(format: "label == %@", "Calls"))
+        let headers = app.staticTexts.matching(NSPredicate(format: "label == %@", french ? "Appels" : "Calls"))
         let frame = app.frame
         var opened = false
         repeat {
@@ -88,7 +88,7 @@ final class RecordingSettingsUITests: XCTestCase {
                 } else {
                     header.tap()
                 }
-                opened = toggle("Automatically start recording calls").waitForExistence(timeout: 3)
+                opened = toggle(french ? "Enregistrement automatique des appels" : "Automatically start recording calls").waitForExistence(timeout: 3)
                 if opened { break }
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
@@ -154,5 +154,36 @@ final class RecordingSettingsUITests: XCTestCase {
         enabled.lifetime = .keepAlways
         add(enabled)
         saveAndClose()
+    }
+
+    func testFrenchCompactLayout() {
+        continueAfterFailure = false
+        start(french: true)
+        XCTAssertLessThanOrEqual(app.frame.width, 390, "Expected a compact iPhone portrait layout")
+        openCallSettings(french: true)
+        let automatic = toggle("Enregistrement automatique des appels")
+        let stereo = toggle("Séparer les canaux audio")
+        XCTAssertTrue(automatic.waitForExistence(timeout: 10), app.debugDescription)
+        set(automatic, to: true)
+        XCTAssertTrue(stereo.waitForExistence(timeout: 10), app.debugDescription)
+        // The switch's label may combine the title and explanatory text.
+        let explanation = "Votre voix à gauche et celle de votre correspondant à droite, à partir du prochain appel."
+        let subtitle = app.staticTexts.matching(NSPredicate(format: "label == %@", explanation)).firstMatch
+        for _ in 0..<4 {
+            if stereo.isHittable && app.frame.contains(stereo.frame) { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(stereo.isHittable && stereo.isEnabled, app.debugDescription)
+        XCTAssertTrue(app.frame.contains(stereo.frame), "Switch extends outside the compact viewport: \(stereo.frame)")
+        if subtitle.exists {
+            XCTAssertTrue(subtitle.isHittable && app.frame.contains(subtitle.frame), "French explanation is outside the viewport")
+        } else {
+            XCTAssertTrue(stereo.label.contains(explanation), "Missing French explanatory label: \(stereo.label)")
+        }
+        set(stereo, to: true)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "French recording settings on compact iPhone"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
     }
 }

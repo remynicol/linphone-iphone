@@ -238,7 +238,7 @@ jobs:
           kill -0 "$registrar"
           xcodebuild test -project LinphoneApp.xcodeproj -scheme LinphoneAppUITests \
             -destination "platform=iOS Simulator,id=$SIM_UDID" -derivedDataPath "$RUNNER_TEMP/derived" \
-            -parallel-testing-enabled NO -only-testing:LinphoneAppUITests/RecordingSettingsUITests \
+            -parallel-testing-enabled NO -only-testing:LinphoneAppUITests/RecordingSettingsUITests/testDependentSettingAndPersistence \
             -resultBundlePath "$RUNNER_TEMP/qualification/Recording-UI.xcresult" \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=x86_64 \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
@@ -246,6 +246,46 @@ jobs:
       - name: Capture final simulator screenshot
         if: always() && steps.boot.outcome == 'success'
         run: xcrun simctl io "$SIM_UDID" screenshot "$RUNNER_TEMP/qualification/simulator.png" || true
+      - name: Test French recording UI on a compact iPhone
+        if: always() && steps.boot.outcome == 'success'
+        run: |
+          set -euo pipefail
+          xcrun simctl list devicetypes -j > "$RUNNER_TEMP/compact-types.json"
+          xcrun simctl list runtimes -j > "$RUNNER_TEMP/compact-runtimes.json"
+          runtime=$(python -c 'import json,sys; print(next(r["identifier"] for r in sorted(json.load(open(sys.argv[1]))["runtimes"],key=lambda r:r["version"],reverse=True) if r.get("isAvailable") and r["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-26")))' "$RUNNER_TEMP/compact-runtimes.json")
+          compact=""
+          for name in 'iPhone SE (3rd generation)' 'iPhone 16e' 'iPhone 17e' 'iPhone 16'; do
+            type=$(python -c 'import json,sys; print(next((d["identifier"] for d in json.load(open(sys.argv[1]))["devicetypes"] if d["name"]==sys.argv[2]), ""))' "$RUNNER_TEMP/compact-types.json" "$name")
+            if test -n "$type" && compact=$(xcrun simctl create "Recording compact qualification" "$type" "$runtime"); then
+              echo "Compact device: $name ($compact)"
+              break
+            fi
+          done
+          test -n "$compact"
+          xcrun simctl shutdown "$SIM_UDID" || true
+          registrar=""
+          cleanup() {
+            if test -n "$registrar"; then kill "$registrar" 2>/dev/null || true; fi
+            xcrun simctl shutdown "$compact" || true
+            xcrun simctl delete "$compact" || true
+          }
+          trap cleanup EXIT
+          xcrun simctl boot "$compact"
+          xcrun simctl bootstatus "$compact" -b
+          xcrun simctl install "$compact" "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/LinphoneApp.app"
+          xcrun simctl privacy "$compact" grant microphone org.linphone.phone || true
+          xcrun simctl privacy "$compact" grant contacts org.linphone.phone || true
+          python -u ci/sip_registrar.py > "$RUNNER_TEMP/qualification/compact-sip-registrar.log" 2>&1 &
+          registrar=$!
+          sleep 1
+          kill -0 "$registrar"
+          xcodebuild test -project LinphoneApp.xcodeproj -scheme LinphoneAppUITests \
+            -destination "platform=iOS Simulator,id=$compact" -derivedDataPath "$RUNNER_TEMP/derived" \
+            -parallel-testing-enabled NO -only-testing:LinphoneAppUITests/RecordingSettingsUITests/testFrenchCompactLayout \
+            -resultBundlePath "$RUNNER_TEMP/qualification/Recording-UI-French-compact.xcresult" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=x86_64 \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            2>&1 | tee "$RUNNER_TEMP/qualification/ui-french-compact-tests.log"
       - name: Save Xcode build cache even if qualification tests fail
         if: always() && (steps.build-sim.outcome == 'success' || steps.build-device.outcome == 'success') && steps.xcode-cache.outputs.cache-primary-key != ''
         continue-on-error: true
