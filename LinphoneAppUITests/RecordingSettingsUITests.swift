@@ -120,39 +120,75 @@ final class RecordingSettingsUITests: XCTestCase {
         XCTFail("Settings did not close after saving: \(app.debugDescription)")
     }
 
-    func testDependentSettingAndPersistence() {
+    private func openAdvancedCalls(french: Bool = false) {
+        let title = french ? "Paramètres d'appels avancés" : "Advanced calls settings"
+        let link = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title))
+        for _ in 0..<6 {
+            if let row = link.allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable }) {
+                row.tap()
+                XCTAssertTrue(toggle(french ? "Séparer les canaux audio" : "Separate audio channels").waitForExistence(timeout: 10), app.debugDescription)
+                return
+            }
+            app.swipeUp()
+        }
+        XCTFail("Advanced calls settings not reachable: \(app.debugDescription)")
+    }
+
+    private func leaveAdvancedCalls(french: Bool = false) {
+        let back = app.images["caret-left"].allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable })
+        if let back = back { back.tap() }
+        else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.10)).tap() }
+        let automatic = toggle(french ? "Enregistrement automatique des appels" : "Automatically start recording calls")
+        for _ in 0..<5 {
+            if automatic.exists && automatic.isHittable { return }
+            app.swipeDown()
+        }
+        XCTAssertTrue(automatic.exists && automatic.isHittable, app.debugDescription)
+    }
+
+    func testIndependentSettingAndPersistence() {
         continueAfterFailure = false
         start()
         openCallSettings()
         let automatic = toggle("Automatically start recording calls")
+        set(automatic, to: false)
+        openAdvancedCalls()
         let stereo = toggle("Separate audio channels")
-        set(automatic, to: false)
-        XCTAssertTrue(stereo.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertFalse(stereo.isEnabled)
-        set(automatic, to: true)
         XCTAssertTrue(stereo.isEnabled)
+        set(stereo, to: false)
         set(stereo, to: true)
-        set(automatic, to: false)
-        XCTAssertFalse(stereo.isEnabled)
+        leaveAdvancedCalls()
+        XCTAssertEqual(automatic.value as? String, "0")
+        set(automatic, to: true)
+        openAdvancedCalls()
+        XCTAssertTrue(stereo.isEnabled)
         XCTAssertEqual(stereo.value as? String, "1")
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "Separate audio channels disabled while automatic recording is off"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
+        leaveAdvancedCalls()
+        set(automatic, to: false)
         saveAndClose()
         app.terminate()
         start()
         openCallSettings()
         XCTAssertEqual(automatic.value as? String, "0")
-        XCTAssertFalse(stereo.isEnabled)
-        XCTAssertEqual(stereo.value as? String, "1")
-        set(automatic, to: true)
+        openAdvancedCalls()
         XCTAssertTrue(stereo.isEnabled)
         XCTAssertEqual(stereo.value as? String, "1")
-        let enabled = XCTAttachment(screenshot: app.screenshot())
-        enabled.name = "Separate audio channels enabled after restart"
-        enabled.lifetime = .keepAlways
-        add(enabled)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Separate audio channels independently enabled after restart"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        set(stereo, to: false)
+        leaveAdvancedCalls()
+        XCTAssertEqual(automatic.value as? String, "0")
+        saveAndClose()
+        app.terminate()
+        start()
+        openCallSettings()
+        XCTAssertEqual(automatic.value as? String, "0")
+        openAdvancedCalls()
+        XCTAssertTrue(stereo.isEnabled)
+        XCTAssertEqual(stereo.value as? String, "0")
+        leaveAdvancedCalls()
         saveAndClose()
     }
 
@@ -164,10 +200,11 @@ final class RecordingSettingsUITests: XCTestCase {
         let automatic = toggle("Enregistrement automatique des appels")
         let stereo = toggle("Séparer les canaux audio")
         XCTAssertTrue(automatic.waitForExistence(timeout: 10), app.debugDescription)
-        set(automatic, to: true)
+        set(automatic, to: false)
+        openAdvancedCalls(french: true)
         XCTAssertTrue(stereo.waitForExistence(timeout: 10), app.debugDescription)
         // The switch's label may combine the title and explanatory text.
-        let explanation = "Votre voix à gauche et celle de votre correspondant à droite, à partir du prochain appel."
+        let explanation = "Votre voix à gauche et celle de votre correspondant à droite, en enregistrement manuel ou automatique, à partir du prochain appel."
         let subtitle = app.staticTexts.matching(NSPredicate(format: "label == %@", explanation)).firstMatch
         for _ in 0..<4 {
             if stereo.isHittable && app.frame.contains(stereo.frame) { break }

@@ -68,6 +68,18 @@ struct SettingsAdvancedCallFragment: View {
 					VStack(spacing: 0) {
 						VStack(spacing: 0) {
 							VStack(spacing: 30) {
+								Toggle(isOn: $settingsViewModel.separateCallRecordingChannels) {
+									VStack(alignment: .leading, spacing: 2) {
+										Text(String(localized: "settings_calls_separate_recording_channels_title", defaultValue: "Separate audio channels"))
+											.default_text_style_700(styleSize: 15)
+										Text(String(localized: "settings_calls_separate_recording_channels_subtitle",
+													defaultValue: "Record your voice on the left and the remote voice on the right, for manual or automatic recording, starting with the next call."))
+											.foregroundColor(Color.grayMain2c500)
+											.default_text_style(styleSize: 14)
+									}
+									.fixedSize(horizontal: false, vertical: true)
+								}
+
 								Toggle("settings_calls_enable_fec_title", isOn: $settingsViewModel.enableFec)
 									.default_text_style_700(styleSize: 15)
 								
