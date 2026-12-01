@@ -531,7 +531,7 @@
 "settings_calls_adaptive_rate_control_title" = "Contrôle automatique de la qualité";
 "settings_calls_auto_record_title" = "Enregistrement automatique des appels";
 "settings_calls_separate_recording_channels_title" = "Séparer les canaux audio";
-"settings_calls_separate_recording_channels_subtitle" = "Votre voix à gauche et celle de votre correspondant à droite, à partir du prochain appel.";
+"settings_calls_separate_recording_channels_subtitle" = "Votre voix à gauche et celle de votre correspondant à droite, en enregistrement manuel ou automatique, à partir du prochain appel.";
 "settings_calls_calibrate_echo_canceller_done" = "%@ ms";
 "settings_calls_calibrate_echo_canceller_done_no_echo" = "pas d'écho";
 "settings_calls_calibrate_echo_canceller_failed" = "échec";
