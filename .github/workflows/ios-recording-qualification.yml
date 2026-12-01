@@ -12,6 +12,9 @@ permissions:
   contents: read
 jobs:
   qualify:
+    # Push registers the new revision without consuming a macOS runner.
+    # The owner launches it via Re-run all jobs (or workflow_dispatch when available).
+    if: github.event_name == 'workflow_dispatch' || github.run_attempt != '1'
     runs-on: macos-26
     timeout-minutes: 300
     env:

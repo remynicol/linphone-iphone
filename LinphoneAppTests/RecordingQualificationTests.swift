@@ -1,5 +1,5 @@
 import XCTest
-import AVFoundation
+import Foundation
 import linphone
 import linphonesw
 @testable import LinphoneApp
@@ -89,18 +89,39 @@ final class RecordingQualificationTests: XCTestCase {
     }
 
     private func writeTone(_ frequency: Double, to url: URL) throws {
-        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatInt16,
-            sampleRate: 8000, channels: 1, interleaved: true))
-        let frames: AVAudioFrameCount = 160000
-        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
-        buffer.frameLength = frames
-        let samples = try XCTUnwrap(buffer.int16ChannelData)[0]
-        for index in 0..<Int(frames) {
-            samples[index] = Int16(8000 * sin(2 * Double.pi * frequency * Double(index) / 8000))
+        // Canonical RIFF/WAVE PCM16, not an AVAudioFile-specific WAV variant.
+        // Match the negotiated Opus clock and leave ample signal before/after recording.
+        let rate: UInt32 = 48000
+        let frames: UInt32 = rate * 30
+        let payload = frames * 2
+        var data = Data()
+        data.reserveCapacity(Int(payload) + 44)
+        func ascii(_ value: String) {
+            data.append(contentsOf: value.utf8)
         }
-        let file = try AVAudioFile(forWriting: url, settings: format.settings,
-            commonFormat: .pcmFormatInt16, interleaved: true)
-        try file.write(from: buffer)
+        func littleEndian<T: FixedWidthInteger>(_ value: T) {
+            var word = value.littleEndian
+            withUnsafeBytes(of: &word) { data.append(contentsOf: $0) }
+        }
+        ascii("RIFF")
+        littleEndian(UInt32(36) + payload)
+        ascii("WAVE")
+        ascii("fmt ")
+        littleEndian(UInt32(16))
+        littleEndian(UInt16(1)) // Linear PCM
+        littleEndian(UInt16(1)) // Mono
+        littleEndian(rate)
+        littleEndian(rate * 2)
+        littleEndian(UInt16(2))
+        littleEndian(UInt16(16))
+        ascii("data")
+        littleEndian(payload)
+        for index in 0..<Int(frames) {
+            let value = Int16(8000 * sin(2 * Double.pi * frequency * Double(index) / Double(rate)))
+            littleEndian(value)
+        }
+        XCTAssertEqual(data.count, Int(payload) + 44)
+        try data.write(to: url, options: .atomic)
     }
 
     private func recordCall(separate: Bool, suffix: String) throws {
@@ -152,8 +173,10 @@ final class RecordingQualificationTests: XCTestCase {
             Int(linphone_call_get_state(outgoing).rawValue) == Call.State.StreamsRunning.rawValue &&
             Int(linphone_call_get_state(incoming).rawValue) == Call.State.StreamsRunning.rawValue
         }) else { XCTFail("SIP call did not reach StreamsRunning"); return }
+        // Allow RTP and the file player to stabilize before capturing eight seconds.
+        _ = waitFor(cores, seconds: 1) { false }
         linphone_call_start_recording(outgoing)
-        _ = waitFor(cores, seconds: 5) { false }
+        _ = waitFor(cores, seconds: 8) { false }
         linphone_call_stop_recording(outgoing)
         XCTAssertEqual(linphone_call_terminate(outgoing), 0)
         XCTAssertTrue(waitFor(cores, seconds: 5) {

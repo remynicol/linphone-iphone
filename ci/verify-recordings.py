@@ -24,7 +24,9 @@ for suffix in ("wav", "mkv"):
             "-ar", "8000", "-f", "f32le", "-"
         ])
         samples = array.array("f", raw)
-        assert len(samples) >= 8000 * channels * 3, f"Recording too short: {path}"
+        duration = len(samples) / (8000 * channels)
+        print(f"{path.name}: {duration:.3f}s, {channels} channel(s), {meta}", flush=True)
+        assert len(samples) >= 8000 * channels * 3, f"Recording too short: {path} ({duration:.3f}s)"
         # Discard startup and stop transients; inspect three seconds of stable audio.
         samples = samples[4000*channels:28000*channels]
         def amplitude(x, hz):

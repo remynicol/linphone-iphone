@@ -75,7 +75,7 @@ final class RecordingSettingsUITests: XCTestCase {
             if let header = headers.allElementsBoundByIndex.first(where: {
                 $0.exists && $0.isHittable && $0.frame.midY < frame.minY + frame.height * 0.5
             }) {
-                let arrow = app.images["caret-down"].allElementsBoundByIndex.first(where: {
+                let arrow = app.images.matching(identifier: "caret-down").allElementsBoundByIndex.first(where: {
                     $0.exists && abs($0.frame.midY - header.frame.midY) < 20
                 })
                 if let arrow = arrow {
