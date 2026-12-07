@@ -175,9 +175,16 @@ final class RecordingQualificationTests: XCTestCase {
         }) else { XCTFail("SIP call did not reach StreamsRunning"); return }
         // Allow RTP and the file player to stabilize before capturing eight seconds.
         _ = waitFor(cores, seconds: 1) { false }
+        let swiftCall = Call.getSwiftObject(cObject: outgoing)
+        XCTAssertFalse(swiftCall.isRecording, "Local recorder must initially be inactive")
         linphone_call_start_recording(outgoing)
-        _ = waitFor(cores, seconds: 8) { false }
+        XCTAssertTrue(swiftCall.isRecording, "Swift Call.isRecording must report actual local activity")
+        _ = waitFor(cores, seconds: 4) { false }
+        linphone_call_start_recording(outgoing)
+        XCTAssertTrue(swiftCall.isRecording, "Duplicate start must keep the existing recorder active")
+        _ = waitFor(cores, seconds: 4) { false }
         linphone_call_stop_recording(outgoing)
+        XCTAssertFalse(swiftCall.isRecording, "Explicit stop must clear local recorder state")
         XCTAssertEqual(linphone_call_terminate(outgoing), 0)
         XCTAssertTrue(waitFor(cores, seconds: 5) {
             linphone_core_get_calls_nb(local) == 0 && linphone_core_get_calls_nb(remote) == 0
