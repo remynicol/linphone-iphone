@@ -286,9 +286,9 @@ final class RecordingQualificationTests: XCTestCase {
 
         // One test-host view model, exercising the real published state and toggle.
         let viewModel = CallViewModel()
-        for (incoming, automatic, disabled) in [
-            (false, true, false), (true, true, false),
-            (false, false, false), (false, true, true)
+        for (incoming, automatic, disabled, untilHangup) in [
+            (false, true, false, false), (true, true, false, true),
+            (false, false, false, false), (false, true, true, false)
         ] {
             let tag = "\(incoming ? "incoming" : "outgoing")-\(automatic ? "auto" : "manual")-\(disabled ? "blocked" : "allowed")"
             let peer = try makeCore("app-peer-\(tag)")
@@ -320,10 +320,10 @@ final class RecordingQualificationTests: XCTestCase {
                     XCTFail("Peer could not place incoming call"); return
                 }
                 guard appWait(peer, seconds: 15, condition: {
-                    (try? self.onApplicationCore { $0.currentCall?.state == .IncomingReceived }) == true
+                    (try? self.onApplicationCore { $0.calls.contains { $0.state == .IncomingReceived } }) == true
                 }) else { XCTFail("Application did not receive call"); return }
                 try onApplicationCore { core in
-                    if let call = core.currentCall {
+                    if let call = core.calls.first(where: { $0.state == .IncomingReceived }) {
                         TelecomManager.shared.acceptCall(core: core, call: call, hasVideo: false)
                     }
                 }
@@ -396,7 +396,10 @@ final class RecordingQualificationTests: XCTestCase {
                 XCTAssertTrue(appWait(peer, seconds: 5) { viewModel.isRecording })
             }
 
-            if !disabled {
+            if untilHangup {
+                _ = appWait(peer, seconds: 5) { false }
+                XCTAssertTrue(viewModel.isRecording)
+            } else if !disabled {
                 _ = appWait(peer, seconds: 5) { false }
                 viewModel.toggleRecording()
                 XCTAssertTrue(appWait(peer, seconds: 5) {
@@ -432,7 +435,12 @@ final class RecordingQualificationTests: XCTestCase {
                 (try? self.onApplicationCore { $0.calls.isEmpty }) == true &&
                     linphone_core_get_calls_nb(peer) == 0
             }, "Calls must terminate: \(tag)")
-            XCTAssertFalse(viewModel.isRecording)
+            XCTAssertTrue(appWait(peer, seconds: 5) { !viewModel.isRecording })
+            if untilHangup {
+                let recording = try Data(contentsOf: file)
+                XCTAssertGreaterThan(recording.count, 1000)
+                try recording.write(to: directory.appendingPathComponent("app-lifecycle-\(tag).mkv"), options: .atomic)
+            }
             try onApplicationCore { _ in viewModel.currentCall = nil }
         }
     }
