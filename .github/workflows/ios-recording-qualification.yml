@@ -1,7 +1,7 @@
-name: iOS recording qualification (pinned SDK and app)
+name: iOS recording lifecycle qualification (pinned SDK and app)
 on:
   push:
-    branches: [feature/stereo-recording]
+    branches: [ci/ios-recording-lifecycle]
     paths:
       - '.github/workflows/ios-recording-qualification.yml'
       - 'ci/**'
@@ -18,8 +18,8 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 300
     env:
-      SDK_SHA: 1396b27dda9353251fa802c1f3597c4d7536557f
-      APP_SHA: ab8e2b259f5e5d71dabc9ec494891ee2d298a2d3
+      SDK_SHA: 0f4d79502ef7fc333fc7936091e375245fcf4fd8
+      APP_SHA: 02a426c9c62d0a2d8ba0e66fce26c80338ec5
       CCACHE_DIR: /Users/runner/.cache/linphone-ccache
       CCACHE_MAXSIZE: 3G
       CMAKE_BUILD_PARALLEL_LEVEL: 3
