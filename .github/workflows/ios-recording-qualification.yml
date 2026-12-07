@@ -227,10 +227,14 @@ jobs:
             fi
           done
           python ci/verify-recordings.py "$RUNNER_TEMP/qualification/recordings"
-          shopt -s nullglob
-          for file in "$data"/Documents/recording-qualification/app-lifecycle-*.mkv; do
+          for tag in outgoing-auto-allowed incoming-auto-allowed outgoing-manual-allowed; do
+            file="$data/Documents/recording-qualification/app-lifecycle-$tag.mkv"
+            test -s "$file"
             cp "$file" "$RUNNER_TEMP/qualification/recordings/"
             ffprobe -v error -show_streams -show_format "$file" > "$RUNNER_TEMP/qualification/$(basename "$file").ffprobe.log"
+            bytes=$(ffmpeg -v error -i "$file" -map 0:a:0 -f s16le -ac 1 -ar 8000 - | wc -c)
+            test "$bytes" -ge 48000
+            printf '%s: %s bytes decoded at 8 kHz mono (at least 3 seconds required)\n' "$tag" "$bytes" >> "$RUNNER_TEMP/qualification/app-lifecycle-audio.log"
           done
       - name: Test UI and preference persistence
         if: always() && steps.boot.outcome == 'success'
