@@ -1,7 +1,7 @@
-name: iOS recording lifecycle qualification (pinned SDK and app)
+name: iOS application recording lifecycle qualification
 on:
   push:
-    branches: [ci/ios-recording-lifecycle]
+    branches: [ci/ios-recording-lifecycle-app-tests]
     paths:
       - '.github/workflows/ios-recording-qualification.yml'
       - 'ci/**'
@@ -194,7 +194,7 @@ jobs:
           xcrun simctl install "$device" "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/LinphoneApp.app"
           xcrun simctl privacy "$device" grant microphone org.linphone.phone || true
           xcrun simctl privacy "$device" grant contacts org.linphone.phone || true
-      - name: Test SDK SIP registration and real call recordings
+      - name: Test SDK and hosted application SIP recording lifecycle
         id: media-tests
         if: always() && steps.boot.outcome == 'success'
         run: |
@@ -227,6 +227,11 @@ jobs:
             fi
           done
           python ci/verify-recordings.py "$RUNNER_TEMP/qualification/recordings"
+          shopt -s nullglob
+          for file in "$data"/Documents/recording-qualification/app-lifecycle-*.mkv; do
+            cp "$file" "$RUNNER_TEMP/qualification/recordings/"
+            ffprobe -v error -show_streams -show_format "$file" > "$RUNNER_TEMP/qualification/$(basename "$file").ffprobe.log"
+          done
       - name: Test UI and preference persistence
         if: always() && steps.boot.outcome == 'success'
         run: |
