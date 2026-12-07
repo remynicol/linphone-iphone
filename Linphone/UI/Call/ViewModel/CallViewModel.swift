@@ -101,6 +101,7 @@ class CallViewModel: ObservableObject {
 	private static let earpieceNotificationDelay = 0.8
 	private var isEnforcingEarpiece: Bool = false
 	private var routeChangeObserver: Any?
+	private var recordingStateObserver: NSObjectProtocol?
 	private var pendingEarpieceNotification: DispatchWorkItem?
 
 	init() {
@@ -112,6 +113,12 @@ class CallViewModel: ObservableObject {
 
 		NotificationCenter.default.addObserver(forName: Notification.Name("CallMicMutedChanged"), object: nil, queue: .main) { notification in
 			self.micMutted = notification.object as? Bool ?? self.micMutted
+		}
+
+		recordingStateObserver = NotificationCenter.default.addObserver(
+			forName: Notification.Name("LinphoneCallUpdate"), object: nil, queue: nil
+		) { [weak self] _ in
+			self?.refreshLocalRecordingState()
 		}
 
 		if hasAudioRouteRestriction {
@@ -126,6 +133,9 @@ class CallViewModel: ObservableObject {
 	}
 
 	deinit {
+		if let observer = recordingStateObserver {
+			NotificationCenter.default.removeObserver(observer)
+		}
 		pendingEarpieceNotification?.cancel()
 		if let observer = routeChangeObserver {
 			NotificationCenter.default.removeObserver(observer)
@@ -397,7 +407,7 @@ class CallViewModel: ObservableObject {
 				}
 				
 				let micMuttedTmp = self.currentCall!.microphoneMuted || !core.micEnabled
-				let isRecordingTmp = self.currentCall!.params!.isRecording
+				let isRecordingTmp = self.localRecordingState(self.currentCall)
 				let isPausedTmp = self.isCallPaused()
 				let timeElapsedTmp = self.currentCall?.duration ?? 0
 				
@@ -502,6 +512,10 @@ class CallViewModel: ObservableObject {
 			})
 				self.currentCall!.addDelegate(delegate: self.callDelegate!)
 				self.updateCallQualityIcon()
+			} else {
+				DispatchQueue.main.async {
+					self.isRecording = false
+				}
 			}
 		}
 	}
@@ -1054,26 +1068,44 @@ class CallViewModel: ObservableObject {
 		}
 	}
 	
+	// Called on the core queue; SIP recording parameters may lag the local recorder.
+	private func localRecordingState(_ call: Call?) -> Bool {
+		guard let call = call, call.state != .End, call.state != .Error, call.state != .Released else { return false }
+		return call.isRecording
+	}
+
+	func refreshLocalRecordingState() {
+		coreContext.doOnCoreQueue { _ in
+			let recording = self.localRecordingState(self.currentCall)
+			DispatchQueue.main.async {
+				if self.isRecording != recording {
+					self.isRecording = recording
+				}
+			}
+		}
+	}
+
 	func toggleRecording() {
 		coreContext.doOnCoreQueue { _ in
-			if self.currentCall != nil && self.currentCall!.params != nil {
-				if self.currentCall!.params!.isRecording {
-					Log.info("[CallViewModel] Stopping call recording")
-					self.currentCall!.stopRecording()
-				} else {
-					Log.info("[CallViewModel] Starting call recording \(self.currentCall!.params!.isRecording)")
-					self.currentCall!.startRecording()
-				}
-				
-				let isRecordingTmp = self.currentCall!.params!.isRecording
-				DispatchQueue.main.async {
-					self.isRecording = isRecordingTmp
-					
-					if isRecordingTmp {
-						ToastViewModel.shared.show("Success_call_is_being_recorded")
-					} else {
-						ToastViewModel.shared.show("Success_call_has_been_recorded")
-					}
+			guard let call = self.currentCall,
+				call.state != .End, call.state != .Error, call.state != .Released else { return }
+			let wasRecording = self.localRecordingState(call)
+			if wasRecording {
+				Log.info("[CallViewModel] Stopping call recording")
+				call.stopRecording()
+			} else {
+				guard !AppServices.corePreferences.disableCallRecordings,
+					let path = call.params?.recordFile, !path.isEmpty else { return }
+				Log.info("[CallViewModel] Starting call recording")
+				call.startRecording()
+			}
+
+			let recording = self.localRecordingState(call)
+			DispatchQueue.main.async {
+				self.isRecording = recording
+				// Report success only when the local recorder actually changed state.
+				if recording != wasRecording {
+					ToastViewModel.shared.show(recording ? "Success_call_is_being_recorded" : "Success_call_has_been_recorded")
 				}
 			}
 		}
