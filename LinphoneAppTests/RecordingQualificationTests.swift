@@ -322,11 +322,17 @@ final class RecordingQualificationTests: XCTestCase {
                 guard appWait(peer, seconds: 15, condition: {
                     (try? self.onApplicationCore { $0.calls.contains { $0.state == .IncomingReceived } }) == true
                 }) else { XCTFail("Application did not receive call"); return }
-                try onApplicationCore { core in
-                    if let call = core.calls.first(where: { $0.state == .IncomingReceived }) {
-                        TelecomManager.shared.acceptCall(core: core, call: call, hasVideo: false)
-                    }
+                XCTAssertFalse(viewModel.isRecording, "No recording published before answering: \(tag)")
+                let answered = try onApplicationCore { core -> Bool in
+                    guard let call = core.calls.first(where: { $0.state == .IncomingReceived }),
+                          !call.isRecording else { return false }
+                    // Bind before the next media-state transition, then let the real
+                    // Core/TelecomManager notifications drive the published state.
+                    viewModel.currentCall = call
+                    TelecomManager.shared.acceptCall(core: core, call: call, hasVideo: false)
+                    return true
                 }
+                guard answered else { XCTFail("Could not bind the not-yet-recording incoming call: \(tag)"); return }
             } else {
                 let transports = try XCTUnwrap(linphone_core_get_transports_used(peer))
                 let port = linphone_transports_get_udp_port(transports)
@@ -355,16 +361,18 @@ final class RecordingQualificationTests: XCTestCase {
             }) else { XCTFail("Application did not reach StreamsRunning: \(tag)"); return }
 
             let destination = try onApplicationCore { core -> String? in
-                viewModel.currentCall = core.currentCall
+                // The incoming path is already bound; do not reattach after media starts.
+                if !incoming { viewModel.currentCall = core.currentCall }
                 return core.currentCall?.params?.recordFile
             }
             let file = URL(fileURLWithPath: try XCTUnwrap(destination))
-            viewModel.refreshLocalRecordingState()
+            if !incoming { viewModel.refreshLocalRecordingState() }
             let expected = automatic && !disabled
             XCTAssertTrue(appWait(peer, seconds: 5) {
                 (try? self.onApplicationCore { $0.currentCall?.isRecording == expected }) == true
                     && viewModel.isRecording == expected
-            }, "Initial recorder and published state: \(tag)")
+            }, incoming ? "Incoming recorder state must publish through app notifications without refresh: \(tag)"
+                        : "Initial recorder and published state: \(tag)")
 
             if disabled {
                 viewModel.toggleRecording()
