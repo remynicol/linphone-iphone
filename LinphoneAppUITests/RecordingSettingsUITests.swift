@@ -166,6 +166,8 @@ final class RecordingSettingsUITests: XCTestCase {
         leaveAdvancedCalls()
         set(automatic, to: false)
         saveAndClose()
+        // Allow the asynchronous Core preferences write to finish before a forced stop.
+        Thread.sleep(forTimeInterval: 2)
         app.terminate()
         start()
         openCallSettings()
@@ -181,6 +183,8 @@ final class RecordingSettingsUITests: XCTestCase {
         leaveAdvancedCalls()
         XCTAssertEqual(automatic.value as? String, "0")
         saveAndClose()
+        // Allow the asynchronous Core preferences write to finish before a forced stop.
+        Thread.sleep(forTimeInterval: 2)
         app.terminate()
         start()
         openCallSettings()
