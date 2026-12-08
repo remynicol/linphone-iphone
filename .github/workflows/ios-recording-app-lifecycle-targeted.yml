@@ -73,9 +73,9 @@ jobs:
           test -f "$sdk/linphone-sdk-swift-ios/Package.swift"
           python3 ci/use-local-ios-sdk.py "$sdk/linphone-sdk-swift-ios"
           plutil -lint LinphoneApp.xcodeproj/project.pbxproj
-          ref=f59b53cdc056fde727909cb8459e8e587d73d269
+          ref=085dd11f64160c99fb664bd9e04d7ddf37f90734
           file=LinphoneAppTests/RecordingQualificationTests.swift
-          test "$(git rev-parse "$ref:$file")" = "a8fa5c26ff196fdae488790d69563f439cd3fc1b"
+          test "$(git rev-parse "$ref:$file")" = "a73c82bd110dddf4e018a90509b9f273bce5ba5a"
           git show "$ref:$file" > "$file"
           grep -F 'func testApplicationRecordingLifecycle()' "$file"
       - name: Boot simulator and install app
