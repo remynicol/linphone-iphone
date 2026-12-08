@@ -1,0 +1,121 @@
+name: iOS recording preference persistence only
+on:
+  push:
+    branches: [ci/ios-recording-lifecycle]
+    paths:
+      - '.github/workflows/ios-recording-persistence.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  persistence:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      SDK_SHA: 0f4d79502ef7fc333fc7936091e375245fcf4fd8
+      APP_SHA: b295ab71b4c4d4e7ff82035496200ce048bfbc66
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify pinned app and select Xcode
+        run: |
+          set -euxo pipefail
+          git merge-base --is-ancestor "$APP_SHA" HEAD
+          git diff --exit-code "$APP_SHA" HEAD -- Linphone LinphoneApp.xcodeproj msgNotificationService linphoneExtension intentsExtension
+          test "$(uname -m)" = arm64
+          sudo xcode-select -s /Applications/Xcode_26.5.app/Contents/Developer
+          xcodebuild -version
+          xcrun simctl list runtimes
+          mkdir -p "$RUNNER_TEMP/qualification"
+          printf 'SDK=%s\nAPP=%s\nCI=%s\n' "$SDK_SHA" "$APP_SHA" "$GITHUB_SHA" > "$RUNNER_TEMP/qualification/revisions.txt"
+      - name: Restore exact SDK Swift package
+        id: sdk-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/linphone-sdk/spm-ios/linphone-sdk-swift-ios
+          key: ios-spm-v1-macos26-xcode265-arm64-both-mkv-${{ env.SDK_SHA }}
+      - name: Require existing SDK cache
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          echo "::error::Exact iOS SDK cache missing; this targeted workflow will not rebuild the SDK."
+          exit 1
+      - name: Restore third-party Swift dependencies
+        id: swiftpm-cache
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ${{ runner.temp }}/derived/SourcePackages
+          key: ios-swiftpm-v1-xcode265-${{ hashFiles('LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - name: Prepare cached SDK
+        id: prepare
+        run: |
+          set -euxo pipefail
+          package="$RUNNER_TEMP/linphone-sdk/spm-ios/linphone-sdk-swift-ios"
+          test -f "$package/Package.swift"
+          grep -F '.binaryTarget(' "$package/Package.swift"
+          ! grep -F 'url:' "$package/Package.swift"
+          python ci/use-local-ios-sdk.py "$package"
+          plutil -lint LinphoneApp.xcodeproj/project.pbxproj
+          xcodebuild -project LinphoneApp.xcodeproj -resolvePackageDependencies -scheme Linphone -derivedDataPath "$RUNNER_TEMP/derived" 2>&1 | tee "$RUNNER_TEMP/qualification/package-resolution.log"
+          ! grep -F 'Fetching from https://github.com/BelledonneCommunications/linphone-sdk-swift-ios' "$RUNNER_TEMP/qualification/package-resolution.log"
+      - name: Restore Xcode build cache
+        id: xcode-cache
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/derived/Build
+          key: ios-xcode-build-v1-macos26-xcode265-arm64-${{ env.SDK_SHA }}-${{ env.APP_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ios-xcode-build-v1-macos26-xcode265-arm64-${{ env.SDK_SHA }}-${{ env.APP_SHA }}-
+      - name: Build simulator application
+        id: build-sim
+        run: |
+          set -euxo pipefail
+          xcodebuild -project LinphoneApp.xcodeproj -scheme Linphone -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/derived" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=x86_64 \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            build 2>&1 | tee "$RUNNER_TEMP/qualification/simulator-build.log"
+          app="$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/LinphoneApp.app"
+          test -d "$app"
+      - name: Boot simulator and install app
+        id: boot
+        if: always() && steps.build-sim.outcome == 'success'
+        run: |
+          set -euxo pipefail
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
+          device=$(python -c 'import json,sys; d=json.load(open(sys.argv[1]))["devices"]; print(next(v["udid"] for r in sorted(d,reverse=True) if "iOS-26" in r for v in d[r] if v.get("isAvailable") and v["name"].startswith("iPhone")))' "$RUNNER_TEMP/devices.json")
+          echo "SIM_UDID=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/LinphoneApp.app"
+          xcrun simctl privacy "$device" grant microphone org.linphone.phone || true
+          xcrun simctl privacy "$device" grant contacts org.linphone.phone || true
+      - name: Test UI and preference persistence
+        if: always() && steps.boot.outcome == 'success'
+        run: |
+          set -euo pipefail
+          python -u ci/sip_registrar.py > "$RUNNER_TEMP/qualification/ui-sip-registrar.log" 2>&1 &
+          registrar=$!
+          trap 'kill "$registrar" 2>/dev/null || true' EXIT
+          sleep 1
+          kill -0 "$registrar"
+          xcodebuild test -project LinphoneApp.xcodeproj -scheme LinphoneAppUITests \
+            -destination "platform=iOS Simulator,id=$SIM_UDID" -derivedDataPath "$RUNNER_TEMP/derived" \
+            -parallel-testing-enabled NO -only-testing:LinphoneAppUITests/RecordingSettingsUITests/testIndependentSettingAndPersistence \
+            -resultBundlePath "$RUNNER_TEMP/qualification/Recording-UI.xcresult" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=x86_64 \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            2>&1 | tee "$RUNNER_TEMP/qualification/ui-tests.log"
+      - name: Upload targeted diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-persistence-diagnostics
+          path: ${{ runner.temp }}/qualification
+          retention-days: 7
+          if-no-files-found: warn
