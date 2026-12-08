@@ -146,7 +146,54 @@ final class RecordingSettingsUITests: XCTestCase {
         XCTAssertTrue(automatic.exists && automatic.isHittable, app.debugDescription)
     }
 
-    func testIndependentSettingAndPersistence() {
+    private func assertStereoWrittenToDisk(_ expected: Bool, file: StaticString = #filePath, line: UInt = #line) throws {
+        let group = "group.org.linphone.phone.msgNotification"
+        let manager = FileManager.default
+        let configPath = "Library/Preferences/linphone/linphonerc"
+        var configURL = manager.containerURL(forSecurityApplicationGroupIdentifier: group)?
+            .appendingPathComponent(configPath)
+
+        #if targetEnvironment(simulator)
+        if configURL.map({ manager.fileExists(atPath: $0.path) }) != true {
+            // The UI test runner is a separate app without Linphone's group entitlement.
+            let shared = ProcessInfo.processInfo.environment["SIMULATOR_SHARED_RESOURCES_DIRECTORY"]
+            let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+            let simulatorData = shared.map { URL(fileURLWithPath: $0, isDirectory: true) }
+                ?? home.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            let groups = simulatorData.appendingPathComponent("Containers/Shared/AppGroup", isDirectory: true)
+            let containers = try manager.contentsOfDirectory(at: groups, includingPropertiesForKeys: nil)
+            let linphone = containers.first { container in
+                let metadata = container.appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist")
+                guard let data = try? Data(contentsOf: metadata),
+                      let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
+                      let values = plist as? [String: Any] else { return false }
+                return values["MCMMetadataIdentifier"] as? String == group
+            }
+            configURL = linphone?.appendingPathComponent(configPath)
+        }
+        #endif
+
+        let url = try XCTUnwrap(configURL, "Linphone's on-disk configuration is not accessible", file: file, line: line)
+        let contents = try String(contentsOf: url, encoding: .utf8)
+        var section = ""
+        var diskValue: String?
+        for rawLine in contents.components(separatedBy: .newlines) {
+            let entry = rawLine.trimmingCharacters(in: .whitespaces)
+            if entry.hasPrefix("[") && entry.hasSuffix("]") {
+                section = String(entry.dropFirst().dropLast())
+            } else if section == "sound" {
+                let fields = entry.split(separator: "=", maxSplits: 1)
+                if fields.count == 2 && fields[0].trimmingCharacters(in: .whitespaces) == "recording_separate_channels" {
+                    diskValue = fields[1].trimmingCharacters(in: .whitespaces)
+                }
+            }
+        }
+        XCTAssertEqual(diskValue, expected ? "1" : "0",
+                       "Stereo preference was not written to linphonerc before forced termination",
+                       file: file, line: line)
+    }
+
+    func testIndependentSettingAndPersistence() throws {
         continueAfterFailure = false
         start()
         openCallSettings()
@@ -168,6 +215,7 @@ final class RecordingSettingsUITests: XCTestCase {
         saveAndClose()
         // Allow the asynchronous Core preferences write to finish before a forced stop.
         Thread.sleep(forTimeInterval: 2)
+        try assertStereoWrittenToDisk(true)
         app.terminate()
         start()
         openCallSettings()
@@ -185,6 +233,7 @@ final class RecordingSettingsUITests: XCTestCase {
         saveAndClose()
         // Allow the asynchronous Core preferences write to finish before a forced stop.
         Thread.sleep(forTimeInterval: 2)
+        try assertStereoWrittenToDisk(false)
         app.terminate()
         start()
         openCallSettings()
