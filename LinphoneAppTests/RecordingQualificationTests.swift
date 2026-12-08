@@ -408,22 +408,36 @@ final class RecordingQualificationTests: XCTestCase {
                 }, "Manual stop must update UI and SDK: \(tag)")
                 let before = try Data(contentsOf: file)
                 XCTAssertGreaterThan(before.count, 1000)
-                let paused = try onApplicationCore { core -> Bool in
-                    guard let call = core.currentCall else { return false }
-                    return linphone_call_pause(call.getCobject) == 0
+                // The record-aware SIP update can outlive the local recorder/UI change.
+                // Keep driving the peer while waiting, and check + pause on the same core turn.
+                var pauseCode: Int32?
+                let requestedPause = appWait(peer, seconds: 15) {
+                    pauseCode = try? self.onApplicationCore { core -> Int32? in
+                        guard let call = core.currentCall, call.state == .StreamsRunning else { return nil }
+                        return linphone_call_pause(call.getCobject)
+                    }
+                    return pauseCode != nil
                 }
-                XCTAssertTrue(paused)
-                XCTAssertTrue(appWait(peer, seconds: 10) {
+                guard requestedPause, pauseCode == 0 else {
+                    XCTFail("Could not request hold from StreamsRunning after recording stopped: \(tag), code \(String(describing: pauseCode))")
+                    return
+                }
+                guard appWait(peer, seconds: 10, condition: {
                     (try? self.onApplicationCore { $0.calls.first?.state == .Paused }) == true
-                })
+                }) else {
+                    XCTFail("Call did not enter Paused after hold: \(tag)")
+                    return
+                }
                 let resumed = try onApplicationCore { core -> Bool in
-                    guard let call = core.calls.first else { return false }
+                    guard let call = core.calls.first, call.state == .Paused else { return false }
                     return linphone_call_resume(call.getCobject) == 0
                 }
-                XCTAssertTrue(resumed)
-                XCTAssertTrue(appWait(peer, seconds: 15) {
+                guard resumed, appWait(peer, seconds: 15, condition: {
                     (try? self.onApplicationCore { $0.currentCall?.state == .StreamsRunning }) == true
-                })
+                }) else {
+                    XCTFail("Call did not return to StreamsRunning after resume: \(tag)")
+                    return
+                }
                 XCTAssertFalse(try onApplicationCore { $0.currentCall?.isRecording ?? true })
                 XCTAssertFalse(viewModel.isRecording)
                 XCTAssertEqual(try Data(contentsOf: file), before, "Hold/resume after stop must not overwrite recorded audio")
