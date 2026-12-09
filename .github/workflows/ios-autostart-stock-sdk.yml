@@ -19,14 +19,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Verify the isolated patch and published package lock
         run: |
           set -euxo pipefail
-          test "$(git rev-parse HEAD^)" = "$EXPECTED_RECIPE"
-          test "$(git rev-parse HEAD^^)" = "$EXPECTED_APP"
-          test "$(git diff --name-only \"$EXPECTED_RECIPE\" HEAD)" = .github/workflows/ios-autostart-stock-sdk.yml
+          git merge-base --is-ancestor "$EXPECTED_RECIPE" HEAD
+          test "$(git rev-parse "$EXPECTED_RECIPE^")" = "$EXPECTED_APP"
+          test "$(git diff --name-only "$EXPECTED_RECIPE" HEAD)" = .github/workflows/ios-autostart-stock-sdk.yml
           test "$(git diff-tree --no-commit-id --name-only -r "$EXPECTED_APP")" = Linphone/TelecomManager/TelecomManager.swift
           git diff --exit-code "$EXPECTED_APP" HEAD -- Linphone LinphoneApp.xcodeproj msgNotificationService linphoneExtension intentsExtension
           test "$(uname -m)" = x86_64
