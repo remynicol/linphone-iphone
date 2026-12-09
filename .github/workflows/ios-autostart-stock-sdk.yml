@@ -1,0 +1,98 @@
+name: iOS auto-start with published SDK
+on:
+  push:
+    branches: [qualification/ios-autostart-stock-sdk]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-autostart-stock-sdk
+  cancel-in-progress: false
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      EXPECTED_APP: 5d1e3be851d665280a23333b64e4614bf1fad43d
+      EXPECTED_PACKAGE: c24492b28dcfd897843039100301e868df88835d
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the isolated patch and published package lock
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD^)" = "$EXPECTED_APP"
+          test "$(git diff-tree --no-commit-id --name-only -r "$EXPECTED_APP")" = Linphone/TelecomManager/TelecomManager.swift
+          git diff --exit-code "$EXPECTED_APP" HEAD -- Linphone LinphoneApp.xcodeproj msgNotificationService linphoneExtension intentsExtension
+          test "$(uname -m)" = arm64
+          sudo xcode-select -s /Applications/Xcode_26.5.app/Contents/Developer
+          xcodebuild -version
+          mkdir -p "$RUNNER_TEMP/qualification"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = Path("LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
+          l = next(pin for pin in json.loads(p.read_text())["pins"] if pin["identity"] == "linphone-sdk-swift-ios")
+          assert l["location"] == "https://github.com/BelledonneCommunications/linphone-sdk-swift-ios.git", l
+          assert l["state"] == {"revision": os.environ["EXPECTED_PACKAGE"], "version": "5.5.46"}, l
+          print(l)
+          PY
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/stock-spm
+          key: ios-stock-macos26-xcode265-arm64-spm-v1-${{ hashFiles('LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - name: Resolve only locked published packages
+        run: |
+          set -euxo pipefail
+          xcodebuild -resolvePackageDependencies -project LinphoneApp.xcodeproj -scheme LinphoneAppTests \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/stock-spm" -onlyUsePackageVersionsFromResolvedFile \
+            2>&1 | tee "$RUNNER_TEMP/qualification/package-resolution.log"
+          git diff --exit-code HEAD -- LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          package="$RUNNER_TEMP/stock-spm/checkouts/linphone-sdk-swift-ios"
+          test "$(git -C "$package" rev-parse HEAD)" = "$EXPECTED_PACKAGE"
+      - name: Boot the iOS simulator
+        run: |
+          set -euxo pipefail
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
+          device=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["devices"]; print(next(v["udid"] for r in sorted(d,reverse=True) if "iOS-26" in r for v in d[r] if v.get("isAvailable") and v["name"].startswith("iPhone")))' "$RUNNER_TEMP/devices.json")
+          echo "SIM_UDID=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+      - name: Run stock SDK hosted auto-start test only
+        id: test
+        run: |
+          set -euxo pipefail
+          xcodebuild test -project LinphoneApp.xcodeproj -scheme LinphoneAppTests \
+            -destination "platform=iOS Simulator,id=$SIM_UDID" -derivedDataPath "$RUNNER_TEMP/derived" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/stock-spm" -onlyUsePackageVersionsFromResolvedFile \
+            -parallel-testing-enabled NO -only-testing:LinphoneAppTests/StockSDKAutoStartTests \
+            -resultBundlePath "$RUNNER_TEMP/qualification/stock-auto.xcresult" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=x86_64 \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            2>&1 | tee "$RUNNER_TEMP/qualification/stock-auto.log"
+      - name: Decode the four mono recordings
+        if: always() && steps.test.outcome != 'skipped'
+        run: |
+          set -euxo pipefail
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          data=$(xcrun simctl get_app_container "$SIM_UDID" org.linphone.phone data)
+          for direction in incoming outgoing; do
+            for scope in local sip; do
+              file="$data/Documents/recording-qualification/stock-$direction-auto-allowed-$scope.mkv"
+              test -s "$file"
+              cp "$file" "$RUNNER_TEMP/qualification/"
+              channels=$(ffprobe -v error -select_streams a:0 -show_entries stream=channels -of csv=p=0 "$file")
+              test "$channels" = 1
+              bytes=$(ffmpeg -v error -i "$file" -map 0:a:0 -f s16le -ac 1 -ar 8000 - | wc -c)
+              test "$bytes" -ge 48000
+              echo "$direction / $scope: $bytes decoded bytes, mono" | tee -a "$RUNNER_TEMP/qualification/audio.txt"
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stock-ios-autostart-evidence
+          path: ${{ runner.temp }}/qualification
+          retention-days: 7
