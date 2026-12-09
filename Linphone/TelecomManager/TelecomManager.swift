@@ -32,6 +32,8 @@ class CallAppData: NSObject {
 	var batteryWarningShown = false
 	var videoRequested = false /*set when user has requested for video*/
 	var isConference = false
+	// Consumed on the first StreamsRunning event, even when automatic recording is disabled.
+	var automaticRecordingDecisionMade = false
 	
 }
 
@@ -459,6 +461,27 @@ class TelecomManager: ObservableObject {
 		}
 	}
 	
+	private func startAutomaticRecordingIfNeeded(core: Core, call: Call) {
+		guard let data = TelecomManager.getAppData(sCall: call), !data.automaticRecordingDecisionMade else { return }
+		// Consume before calling the SDK: starting recording can cause further call-state callbacks.
+		data.automaticRecordingDecisionMade = true
+		guard AppServices.corePreferences.automaticallyStartCallRecording,
+			!AppServices.corePreferences.disableCallRecordings,
+			!data.isConference, call.conference == nil, call.callLog?.wasConference() != true,
+			let address = call.remoteAddress, core.findConferenceInformationFromUri(uri: address) == nil,
+			let path = call.params?.recordFile, !path.isEmpty,
+			!call.isRecording else { return }
+
+		call.startRecording()
+		if call.isRecording {
+			DispatchQueue.main.async {
+				ToastViewModel.shared.show("Success_call_is_being_recorded")
+			}
+		} else {
+			Log.warn("[TelecomManager] Automatic call recording did not start")
+		}
+	}
+
 	func onCallStateChanged(core: Core, call: Call, state cstate: Call.State, message: String) {
 		let callLog = call.callLog
 		let callId = callLog?.callId ?? ""
@@ -610,6 +633,7 @@ class TelecomManager: ObservableObject {
 					}
 				}
 			case .StreamsRunning:
+				startAutomaticRecordingIfNeeded(core: core, call: call)
 				if TelecomManager.callKitEnabled(core: core) {
 					
 					DispatchQueue.main.async {
