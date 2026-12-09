@@ -79,6 +79,24 @@ jobs:
         with:
           path: ${{ runner.temp }}/stock-spm
           key: ${{ steps.stock-cache.outputs.cache-primary-key }}
+      - name: Expose the verified SwiftPM checkout to the existing Crashlytics phase
+        run: |
+          set -euxo pipefail
+          expected="$RUNNER_TEMP/stock-spm"
+          derived="$RUNNER_TEMP/derived"
+          link="$derived/SourcePackages"
+          relative="checkouts/firebase-ios-sdk/Crashlytics/run"
+          test -x "$expected/$relative" || { echo "::error::Firebase Crashlytics script missing from the resolved SwiftPM checkout"; exit 1; }
+          mkdir -p "$derived"
+          if [[ -L "$link" ]]; then
+            [[ "$(readlink "$link")" == "$expected" ]] || { echo "::error::Unexpected SourcePackages symlink: $link"; exit 1; }
+          elif [[ -e "$link" ]]; then
+            echo "::error::Refusing to overwrite an existing SourcePackages path: $link"
+            exit 1
+          else
+            ln -s "$expected" "$link"
+          fi
+          [[ -x "$link/$relative" && "$link/$relative" -ef "$expected/$relative" ]] || { echo "::error::Crashlytics path does not resolve to the verified checkout"; exit 1; }
       - name: Boot the iOS simulator
         run: |
           set -euxo pipefail
