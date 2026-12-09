@@ -1,33 +1,37 @@
-name: iOS auto-start with published SDK
+name: iOS auto-start with published SDK (Intel)
 on:
   push:
-    branches: [qualification/ios-autostart-stock-sdk]
+    branches: [qualification/ios-autostart-stock-sdk-intel]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: ios-autostart-stock-sdk
+  group: ios-autostart-stock-sdk-intel
   cancel-in-progress: false
 jobs:
   simulator:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 30
     env:
+      EXPECTED_RECIPE: 25d1529deb8773d3e7d16e150bf77af37bbfef0a
       EXPECTED_APP: 5d1e3be851d665280a23333b64e4614bf1fad43d
       EXPECTED_PACKAGE: c24492b28dcfd897843039100301e868df88835d
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Verify the isolated patch and published package lock
         run: |
           set -euxo pipefail
-          test "$(git rev-parse HEAD^)" = "$EXPECTED_APP"
+          test "$(git rev-parse HEAD^)" = "$EXPECTED_RECIPE"
+          test "$(git rev-parse HEAD^^)" = "$EXPECTED_APP"
+          test "$(git diff --name-only \"$EXPECTED_RECIPE\" HEAD)" = .github/workflows/ios-autostart-stock-sdk.yml
           test "$(git diff-tree --no-commit-id --name-only -r "$EXPECTED_APP")" = Linphone/TelecomManager/TelecomManager.swift
           git diff --exit-code "$EXPECTED_APP" HEAD -- Linphone LinphoneApp.xcodeproj msgNotificationService linphoneExtension intentsExtension
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = x86_64
           sudo xcode-select -s /Applications/Xcode_26.5.app/Contents/Developer
+          test "$(xcodebuild -version | head -n 1)" = "Xcode 26.5"
           xcodebuild -version
           mkdir -p "$RUNNER_TEMP/qualification"
           python3 - <<'PY'
@@ -42,7 +46,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/stock-spm
-          key: ios-stock-macos26-xcode265-arm64-spm-v1-${{ hashFiles('LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          key: ios-stock-macos26-xcode265-x86_64-spm-v1-${{ hashFiles('LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
       - name: Resolve only locked published packages
         run: |
           set -euxo pipefail
@@ -56,7 +60,7 @@ jobs:
         run: |
           set -euxo pipefail
           xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
-          device=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["devices"]; print(next(v["udid"] for r in sorted(d,reverse=True) if "iOS-26" in r for v in d[r] if v.get("isAvailable") and v["name"].startswith("iPhone")))' "$RUNNER_TEMP/devices.json")
+          device=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["devices"]; print(next(v["udid"] for r in sorted(d,reverse=True) if r.endswith(".iOS-26-5") for v in d[r] if v.get("isAvailable") and v["name"].startswith("iPhone")))' "$RUNNER_TEMP/devices.json")
           echo "SIM_UDID=$device" >> "$GITHUB_ENV"
           xcrun simctl boot "$device" || true
           xcrun simctl bootstatus "$device" -b
@@ -69,7 +73,7 @@ jobs:
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/stock-spm" -onlyUsePackageVersionsFromResolvedFile \
             -parallel-testing-enabled NO -only-testing:LinphoneAppTests/StockSDKAutoStartTests \
             -resultBundlePath "$RUNNER_TEMP/qualification/stock-auto.xcresult" \
-            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=x86_64 \
+            ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=arm64 \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
             2>&1 | tee "$RUNNER_TEMP/qualification/stock-auto.log"
       - name: Decode the four mono recordings
@@ -93,6 +97,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: stock-ios-autostart-evidence
+          name: stock-ios-autostart-intel-evidence
           path: ${{ runner.temp }}/qualification
           retention-days: 7
