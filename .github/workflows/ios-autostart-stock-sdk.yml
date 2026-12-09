@@ -11,7 +11,7 @@ concurrency:
 jobs:
   simulator:
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    timeout-minutes: 120
     env:
       EXPECTED_RECIPE: 25d1529deb8773d3e7d16e150bf77af37bbfef0a
       EXPECTED_BASE: 849609efe3b47c6e4c90427b4dad268aaeb08561
@@ -57,7 +57,9 @@ jobs:
           assert l["state"] == {"revision": os.environ["EXPECTED_PACKAGE"], "version": "5.5.46"}, l
           print(l)
           PY
-      - uses: actions/cache@v4
+      - name: Restore exact Intel SwiftPM cache
+        id: stock-cache
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/stock-spm
           key: ios-stock-macos26-xcode265-x86_64-spm-v1-${{ hashFiles('LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
@@ -70,6 +72,13 @@ jobs:
           git diff --exit-code HEAD -- LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
           package="$RUNNER_TEMP/stock-spm/checkouts/linphone-sdk-swift-ios"
           test "$(git -C "$package" rev-parse HEAD)" = "$EXPECTED_PACKAGE"
+      - name: Save verified Intel SwiftPM cache before compiling
+        if: steps.stock-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/stock-spm
+          key: ${{ steps.stock-cache.outputs.cache-primary-key }}
       - name: Boot the iOS simulator
         run: |
           set -euxo pipefail
@@ -80,6 +89,7 @@ jobs:
           xcrun simctl bootstatus "$device" -b
       - name: Run stock SDK hosted auto-start test only
         id: test
+        timeout-minutes: 100
         run: |
           set -euxo pipefail
           xcodebuild test -project LinphoneApp.xcodeproj -scheme LinphoneAppTests \
@@ -91,7 +101,7 @@ jobs:
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
             2>&1 | tee "$RUNNER_TEMP/qualification/stock-auto.log"
       - name: Decode the four mono recordings
-        if: always() && steps.test.outcome != 'skipped'
+        if: steps.test.outcome == 'success'
         run: |
           set -euxo pipefail
           command -v ffmpeg >/dev/null || brew install ffmpeg
