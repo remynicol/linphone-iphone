@@ -89,16 +89,26 @@ jobs:
           echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
           echo "$(brew --prefix gettext)/bin" >> "$GITHUB_PATH"
       - name: Prepare audio verification tools
-        timeout-minutes: 10
-        env:
-          HOMEBREW_NO_INSTALL_UPGRADE: 1
+        timeout-minutes: 5
         run: |
           set -euxo pipefail
-          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-            brew install ffmpeg
-          fi
-          ffmpeg -version
-          ffprobe -version
+          # Intel Homebrew does not provide current bottles on this runner.
+          dir="$RUNNER_TEMP/qual-ffmpeg"
+          mkdir -p "$dir"
+          base="https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1"
+          fetch_audio_tool() {
+            local name="$1" digest="$2" archive="$dir/$1.gz"
+            curl --fail --silent --show-error --location --retry 2 --max-time 60 \
+              "$base/$name-darwin-x64.gz" -o "$archive"
+            printf '%s  %s\n' "$digest" "$archive" | shasum -a 256 -c -
+            gzip -dc "$archive" > "$dir/$name"
+            chmod 755 "$dir/$name"
+          }
+          fetch_audio_tool ffmpeg 929b375c1182d956c51f7ac25e0b2b0411fb01f6f407aa15c9758efeb4242106
+          fetch_audio_tool ffprobe d4da574d6e2e197bd259b47d69cf262df9e312af24ad960444f6d806d3d4c186
+          "$dir/ffmpeg" -version
+          "$dir/ffprobe" -version
+          echo "$dir" >> "$GITHUB_PATH"
       - name: Clone pinned SDK and compile the simulator slice
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: |
