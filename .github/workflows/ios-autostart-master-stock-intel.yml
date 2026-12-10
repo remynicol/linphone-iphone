@@ -33,7 +33,7 @@ jobs:
             git cat-file -e "$ref^{commit}" || fail "Missing expected commit $ref in checkout"
           done
           equal "$(git rev-parse --verify "$EXPECTED_APP^")" "$EXPECTED_BASE" "Unexpected app parent"
-          equal "$(git rev-parse --verify HEAD^)" "$EXPECTED_APP" "Unexpected CI commit parent"
+          git merge-base --is-ancestor "$EXPECTED_APP" HEAD || fail "CI does not descend from exact app commit"
           equal "$(git diff --name-only "$EXPECTED_BASE" "$EXPECTED_APP")" Linphone/TelecomManager/TelecomManager.swift "Unexpected app patch contents"
           equal "$(git diff --name-only "$EXPECTED_APP" HEAD)" .github/workflows/ios-autostart-master-stock-intel.yml "Unexpected CI changes"
           equal "$(uname -m)" x86_64 "Incorrect runner architecture"
@@ -58,6 +58,16 @@ jobs:
           test ! -e "$test_path"
           curl -fLSs --retry 3 "https://raw.githubusercontent.com/remynicol/linphone-iphone/$EXPECTED_RECIPE/$test_path" -o "$test_path"
           test "$(git hash-object "$test_path")" = fd6d2d2159080fe1a4dd9ba3a3b10fe8115f7d43
+          python3 - "$test_path" <<'PY'
+          import sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          source = p.read_text()
+          marker = "        let original = try onApplicationCore { core in"
+          addition = "        // A fresh master app is configured with UDP DoNotBind (-2): it can make\n        // outgoing calls but exposes no listener for the local incoming test peer.\n        // Set up only the isolated test core, using an OS-assigned ephemeral port.\n        let priorTransports = try XCTUnwrap(try onApplicationCore {\n            linphone_core_get_transports($0.getCobject)\n        }, \"Cannot read application transport configuration\")\n        defer {\n            _ = try? onApplicationCore { core in\n                XCTAssertEqual(linphone_core_set_transports(core.getCobject, priorTransports), 0)\n            }\n            linphone_transports_unref(priorTransports)\n        }\n        let testTransports = try XCTUnwrap(linphone_factory_create_transports(linphone_factory_get()))\n        defer { linphone_transports_unref(testTransports) }\n        linphone_transports_set_udp_port(testTransports, -1)\n        linphone_transports_set_tcp_port(testTransports, 0)\n        linphone_transports_set_tls_port(testTransports, 0)\n        let result = try onApplicationCore { linphone_core_set_transports($0.getCobject, testTransports) }\n        guard result == 0 else {\n            XCTFail(\"Could not enable the isolated application's loopback test transport: \\(result)\")\n            return\n        }\n\n"
+          assert source.count(marker) == 1
+          p.write_text(source.replace(marker, addition + marker))
+          PY
       - name: Restore exact Intel SwiftPM cache
         id: stock-cache
         uses: actions/cache/restore@v4
