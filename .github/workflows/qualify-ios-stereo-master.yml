@@ -1,0 +1,271 @@
+name: iOS isolated stereo on master (Intel)
+on:
+  push:
+    branches: [qualification/ios-stereo-only-master]
+    paths: ['.github/workflows/qualify-ios-stereo-master.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: macos-26-intel
+    timeout-minutes: 300
+    env:
+      SDK_SHA: ce1c60438b388acf1078f7d4464554a1eb6dbd22
+      APP_SHA: 7517be18de045abfe23d29fbe0dcffa5f121134e
+      HARNESS_SHA: 8badb38f67b8817fc4ba8ab95423a669ae36fe35
+      CCACHE_DIR: /Users/runner/.cache/linphone-ccache
+      CCACHE_MAXSIZE: 3G
+      CMAKE_BUILD_PARALLEL_LEVEL: 3
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify pinned app and select Xcode
+        run: |
+          set -euxo pipefail
+          git merge-base --is-ancestor "$APP_SHA" HEAD
+          git diff --exit-code "$APP_SHA" HEAD -- Linphone LinphoneApp.xcodeproj msgNotificationService linphoneExtension intentsExtension
+          test "$(uname -m)" = x86_64
+          sudo xcode-select -s /Applications/Xcode_26.5.app/Contents/Developer
+          xcodebuild -version
+          xcrun simctl list runtimes
+          mkdir -p "$RUNNER_TEMP/qualification"
+          printf 'SDK=%s\nAPP=%s\nCI=%s\n' "$SDK_SHA" "$APP_SHA" "$GITHUB_SHA" > "$RUNNER_TEMP/qualification/revisions.txt"
+      - name: Load only pinned test fixtures
+        run: |
+          set -euxo pipefail
+          git cat-file -e "$HARNESS_SHA^{commit}" || git fetch origin "$HARNESS_SHA"
+          test "$(git rev-parse "$HARNESS_SHA^{commit}")" = "$HARNESS_SHA"
+          for fixture in ci/use-local-ios-sdk.py ci/sip_registrar.py ci/verify-recordings.py LinphoneAppTests/RecordingQualificationTests.swift LinphoneAppUITests/RecordingSettingsUITests.swift; do
+            mkdir -p "$(dirname "$fixture")"
+            git show "$HARNESS_SHA:$fixture" > "$fixture"
+          done
+          # Master uses a different object ID for the GitHub remote.
+          sed -i '' 's/D7C158003090B00300F678AF/D7127F822FE995D400631F65/g' ci/use-local-ios-sdk.py
+      - name: Restore exact SDK Swift package
+        id: sdk-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/linphone-sdk/spm-ios/linphone-sdk-swift-ios
+          key: ios-spm-v1-macos26-xcode265-intel-simulator-mkv-${{ env.SDK_SHA }}
+      - name: Restore native compilation cache
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        id: native-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ios-ccache-v1-xcode265-intel-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ios-ccache-v1-xcode265-intel-
+      - name: Restore third-party Swift dependencies
+        id: swiftpm-cache
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ${{ runner.temp }}/derived/SourcePackages
+          key: ios-swiftpm-v1-xcode265-${{ hashFiles('LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - name: Install build tools
+        run: |
+          set -euxo pipefail
+          for tool in ninja yasm nasm ccache meson pkgconf autoconf automake libtool gettext doxygen gnu-sed ffmpeg; do
+            brew list --versions "$tool" >/dev/null 2>&1 || brew install "$tool"
+          done
+          echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix gettext)/bin" >> "$GITHUB_PATH"
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/python" -m pip install six pystache
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
+      - name: Clone pinned SDK and compile the simulator slice
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euxo pipefail
+          git clone https://github.com/remynicol/linphone-sdk.git "$RUNNER_TEMP/linphone-sdk"
+          cd "$RUNNER_TEMP/linphone-sdk"
+          git checkout --detach "$SDK_SHA"
+          test "$(git rev-parse HEAD)" = "$SDK_SHA"
+          git submodule init
+          git config submodule.bcg729.url https://gitlab.linphone.org/BC/public/bcg729.git
+          git config submodule.bcmatroska2.url https://gitlab.linphone.org/BC/public/bcmatroska2.git
+          git submodule update --init --recursive --jobs 4
+          # Preserve HOME in upstream's otherwise sanitized child CMake environment.
+          # This local CI adjustment does not change the contribution source revision.
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("cmake/TasksIOS.cmake")
+          s = p.read_text()
+          old = 'COMMAND env -i "PATH=$ENV{PATH}"'
+          new = old + ' "HOME=$ENV{HOME}" "HOMEBREW_NO_AUTO_UPDATE=1"'
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, new))
+          PY
+          export CCACHE_BASEDIR="$RUNNER_TEMP/linphone-sdk"
+          ccache --zero-stats
+          cmake --preset=ios-sdk -G Ninja -B spm-ios \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DLINPHONESDK_IOS_ARCHS=x86_64 \
+            -DLINPHONESDK_IOS_PLATFORM=Simulator \
+            -DENABLE_MKV=ON -DENABLE_FAT_BINARY=OFF \
+            -DPython3_EXECUTABLE="$RUNNER_TEMP/python/bin/python" \
+            2>&1 | tee "$RUNNER_TEMP/qualification/sdk-config.log"
+          cmake --build spm-ios --parallel 3 2>&1 | tee "$RUNNER_TEMP/qualification/sdk-build.log"
+          test -f spm-ios/linphone-sdk-swift-ios/Package.swift
+      - name: Save exact SDK before app build
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/linphone-sdk/spm-ios/linphone-sdk-swift-ios
+          key: ios-spm-v1-macos26-xcode265-intel-simulator-mkv-${{ env.SDK_SHA }}
+      - name: Native cache statistics
+        if: always() && steps.sdk-cache.outputs.cache-hit != 'true'
+        run: ccache --show-stats || true
+      - name: Save native cache even after failure
+        if: always() && steps.native-cache.outputs.cache-primary-key != ''
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
+      - name: Prepare and archive local SDK
+        id: prepare
+        run: |
+          set -euxo pipefail
+          package="$RUNNER_TEMP/linphone-sdk/spm-ios/linphone-sdk-swift-ios"
+          test -f "$package/Package.swift"
+          grep -F '.binaryTarget(' "$package/Package.swift"
+          ! grep -F 'url:' "$package/Package.swift"
+          python ci/use-local-ios-sdk.py "$package"
+          plutil -lint LinphoneApp.xcodeproj/project.pbxproj
+          ditto -c -k --sequesterRsrc --keepParent "$package" "$RUNNER_TEMP/qualification/linphone-sdk-swift-ios.zip"
+          xcodebuild -project LinphoneApp.xcodeproj -resolvePackageDependencies -scheme Linphone -derivedDataPath "$RUNNER_TEMP/derived" 2>&1 | tee "$RUNNER_TEMP/qualification/package-resolution.log"
+          ! grep -F 'Fetching from https://github.com/BelledonneCommunications/linphone-sdk-swift-ios' "$RUNNER_TEMP/qualification/package-resolution.log"
+      - name: Save SwiftPM dependencies before qualification
+        if: steps.prepare.outcome == 'success' && steps.swiftpm-cache.outputs.cache-hit != 'true' && steps.swiftpm-cache.outputs.cache-primary-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ${{ runner.temp }}/derived/SourcePackages
+          key: ${{ steps.swiftpm-cache.outputs.cache-primary-key }}
+      - name: Restore Xcode build cache
+        id: xcode-cache
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/derived/Build
+          key: ios-xcode-build-v1-macos26-xcode265-intel-${{ env.SDK_SHA }}-${{ env.APP_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ios-xcode-build-v1-macos26-xcode265-intel-${{ env.SDK_SHA }}-${{ env.APP_SHA }}-
+      - name: Build simulator application
+        id: build-sim
+        run: |
+          set -euxo pipefail
+          xcodebuild -project LinphoneApp.xcodeproj -scheme Linphone -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/derived" \
+            ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=arm64 \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            build 2>&1 | tee "$RUNNER_TEMP/qualification/simulator-build.log"
+          app="$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/LinphoneApp.app"
+          test -d "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/qualification/linphone-ios-simulator-x86_64.zip"
+      - name: Boot simulator and install app
+        id: boot
+        if: always() && steps.build-sim.outcome == 'success'
+        run: |
+          set -euxo pipefail
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
+          device=$(python -c 'import json,sys; d=json.load(open(sys.argv[1]))["devices"]; print(next(v["udid"] for r in sorted(d,reverse=True) if "iOS-26" in r for v in d[r] if v.get("isAvailable") and v["name"].startswith("iPhone")))' "$RUNNER_TEMP/devices.json")
+          echo "SIM_UDID=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/LinphoneApp.app"
+          xcrun simctl privacy "$device" grant microphone org.linphone.phone || true
+          xcrun simctl privacy "$device" grant contacts org.linphone.phone || true
+      - name: Test SDK SIP registration and real call recordings
+        id: media-tests
+        if: always() && steps.boot.outcome == 'success'
+        run: |
+          set -euo pipefail
+          python -u ci/sip_registrar.py > "$RUNNER_TEMP/qualification/sip-registrar.log" 2>&1 &
+          registrar=$!
+          trap 'kill "$registrar" 2>/dev/null || true' EXIT
+          sleep 1
+          kill -0 "$registrar"
+          native="$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/PackageFrameworks/linphone.framework/linphone"
+          if test -f "$native"; then
+            { file "$native"; otool -L "$native"; nm -gU "$native" | grep -E " _linphone_(factory_get|core_iterate|call_start_recording)$" || true; } > "$RUNNER_TEMP/qualification/native-link-diagnostics.log" 2>&1 || true
+          fi
+          xcodebuild test -project LinphoneApp.xcodeproj -scheme LinphoneAppTests \
+            -destination "platform=iOS Simulator,id=$SIM_UDID" -derivedDataPath "$RUNNER_TEMP/derived" \
+            -parallel-testing-enabled NO -only-testing:LinphoneAppTests/RecordingQualificationTests \
+            -resultBundlePath "$RUNNER_TEMP/qualification/SDK-recording.xcresult" \
+            ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=arm64 \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            2>&1 | tee "$RUNNER_TEMP/qualification/sdk-tests.log"
+      - name: Collect and analyze synthetic recordings
+        if: always() && steps.boot.outcome == 'success'
+        run: |
+          set -euxo pipefail
+          data=$(xcrun simctl get_app_container "$SIM_UDID" org.linphone.phone data)
+          mkdir -p "$RUNNER_TEMP/qualification/recordings"
+          for file in mono.wav stereo.wav mono.mkv stereo.mkv; do
+            if test -f "$data/Documents/recording-qualification/$file"; then
+              cp "$data/Documents/recording-qualification/$file" "$RUNNER_TEMP/qualification/recordings/"
+            fi
+          done
+          python ci/verify-recordings.py "$RUNNER_TEMP/qualification/recordings"
+      - name: Test UI and preference persistence
+        if: always() && steps.boot.outcome == 'success'
+        run: |
+          set -euo pipefail
+          python -u ci/sip_registrar.py > "$RUNNER_TEMP/qualification/ui-sip-registrar.log" 2>&1 &
+          registrar=$!
+          trap 'kill "$registrar" 2>/dev/null || true' EXIT
+          sleep 1
+          kill -0 "$registrar"
+          xcodebuild test -project LinphoneApp.xcodeproj -scheme LinphoneAppUITests \
+            -destination "platform=iOS Simulator,id=$SIM_UDID" -derivedDataPath "$RUNNER_TEMP/derived" \
+            -parallel-testing-enabled NO -only-testing:LinphoneAppUITests/RecordingSettingsUITests/testIndependentSettingAndPersistence \
+            -resultBundlePath "$RUNNER_TEMP/qualification/Recording-UI.xcresult" \
+            ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=arm64 \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            2>&1 | tee "$RUNNER_TEMP/qualification/ui-tests.log"
+      - name: Capture final simulator screenshot
+        if: always() && steps.boot.outcome == 'success'
+        run: xcrun simctl io "$SIM_UDID" screenshot "$RUNNER_TEMP/qualification/simulator.png" || true
+      - name: Save Xcode build cache even if qualification tests fail
+        if: always() && steps.build-sim.outcome == 'success' && steps.xcode-cache.outputs.cache-primary-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/derived/Build
+          key: ${{ steps.xcode-cache.outputs.cache-primary-key }}
+      - name: Upload SDK and application binaries
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-sdk-and-app-binaries
+          path: |
+            ${{ runner.temp }}/qualification/linphone-sdk-swift-ios.zip
+            ${{ runner.temp }}/qualification/linphone-ios-simulator-x86_64.zip
+            ${{ runner.temp }}/qualification/revisions.txt
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: warn
+      - name: Upload qualification results and audio files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-qualification-results
+          path: |
+            ${{ runner.temp }}/qualification/*.log
+            ${{ runner.temp }}/qualification/*.xcresult
+            ${{ runner.temp }}/qualification/*.png
+            ${{ runner.temp }}/qualification/recordings
+            ${{ runner.temp }}/qualification/revisions.txt
+          retention-days: 30
+          if-no-files-found: warn
