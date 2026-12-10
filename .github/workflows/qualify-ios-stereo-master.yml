@@ -69,17 +69,36 @@ jobs:
             ~/Library/Caches/org.swift.swiftpm
             ${{ runner.temp }}/derived/SourcePackages
           key: ios-swiftpm-v1-xcode265-${{ hashFiles('LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-      - name: Install build tools
+      - name: Prepare Python helpers
+        timeout-minutes: 5
         run: |
           set -euxo pipefail
-          for tool in ninja yasm nasm ccache meson pkgconf autoconf automake libtool gettext doxygen gnu-sed ffmpeg; do
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/python" -m pip install six pystache
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
+      - name: Install SDK build tools on cache miss
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 20
+        env:
+          HOMEBREW_NO_INSTALL_UPGRADE: 1
+        run: |
+          set -euxo pipefail
+          for tool in ninja yasm nasm ccache meson pkgconf autoconf automake libtool gettext doxygen gnu-sed; do
             brew list --versions "$tool" >/dev/null 2>&1 || brew install "$tool"
           done
           echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
           echo "$(brew --prefix gettext)/bin" >> "$GITHUB_PATH"
-          python3 -m venv "$RUNNER_TEMP/python"
-          "$RUNNER_TEMP/python/bin/python" -m pip install six pystache
-          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
+      - name: Prepare audio verification tools
+        timeout-minutes: 10
+        env:
+          HOMEBREW_NO_INSTALL_UPGRADE: 1
+        run: |
+          set -euxo pipefail
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            brew install ffmpeg
+          fi
+          ffmpeg -version
+          ffprobe -version
       - name: Clone pinned SDK and compile the simulator slice
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: |
