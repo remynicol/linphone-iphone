@@ -1,0 +1,184 @@
+name: iOS master auto-start with official SDK 5.5.39 (Intel)
+on:
+  push:
+    branches: [qualification/ios-autostart-master-stock-intel]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-autostart-master-stock-intel
+  cancel-in-progress: false
+jobs:
+  simulator:
+    runs-on: macos-26-intel
+    timeout-minutes: 120
+    env:
+      EXPECTED_RECIPE: 25d1529deb8773d3e7d16e150bf77af37bbfef0a
+      EXPECTED_BASE: 8a6f9c6301b99e7633b44d73e41a0f9f9caf4b7d
+      EXPECTED_APP: 118f026962896a7f919798daa0795edfbfc3cd41
+      EXPECTED_PACKAGE: e60ec7bfc55f78eb0f0bbc8e847508b803b2d35f
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 16
+          persist-credentials: false
+      - name: Verify the isolated patch and published package lock
+        run: |
+          set -euxo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          equal() {
+            if [[ "$1" != "$2" ]]; then fail "$3: expected [$2], got [$1]"; fi
+          }
+          for ref in "$EXPECTED_BASE" "$EXPECTED_APP"; do
+            git cat-file -e "$ref^{commit}" || fail "Missing expected commit $ref in checkout"
+          done
+          equal "$(git rev-parse --verify "$EXPECTED_APP^")" "$EXPECTED_BASE" "Unexpected app parent"
+          equal "$(git rev-parse --verify HEAD^)" "$EXPECTED_APP" "Unexpected CI commit parent"
+          equal "$(git diff --name-only "$EXPECTED_BASE" "$EXPECTED_APP")" Linphone/TelecomManager/TelecomManager.swift "Unexpected app patch contents"
+          equal "$(git diff --name-only "$EXPECTED_APP" HEAD)" .github/workflows/ios-autostart-master-stock-intel.yml "Unexpected CI changes"
+          equal "$(uname -m)" x86_64 "Incorrect runner architecture"
+          sudo xcode-select -s /Applications/Xcode_26.5.app/Contents/Developer || fail "Xcode 26.5 not available"
+          xcode_version=$(xcodebuild -version) || fail "Cannot read Xcode version"
+          equal "$(printf '%s\n' "$xcode_version" | sed -n '1p')" "Xcode 26.5" "Incorrect Xcode version"
+          printf '%s\n' "$xcode_version"
+          mkdir -p "$RUNNER_TEMP/qualification"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = Path("LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
+          l = next(pin for pin in json.loads(p.read_text())["pins"] if pin["identity"] == "linphone-sdk-swift-ios")
+          assert l["location"] == "https://github.com/BelledonneCommunications/linphone-sdk-swift-ios.git", l
+          assert l["state"] == {"revision": os.environ["EXPECTED_PACKAGE"], "version": "5.5.39"}, l
+          print(l)
+          PY
+      - name: Reuse the exact hosted test from the green 6.2 recipe
+        run: |
+          set -euxo pipefail
+          test_path=LinphoneAppTests/StockSDKAutoStartTests.swift
+          test ! -e "$test_path"
+          curl -fLSs --retry 3 "https://raw.githubusercontent.com/remynicol/linphone-iphone/$EXPECTED_RECIPE/$test_path" -o "$test_path"
+          test "$(git hash-object "$test_path")" = fd6d2d2159080fe1a4dd9ba3a3b10fe8115f7d43
+      - name: Restore exact Intel SwiftPM cache
+        id: stock-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/stock-spm
+          key: ios-stock-macos26-xcode265-x86_64-spm-v1-${{ hashFiles('LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - name: Resolve only locked published packages
+        run: |
+          set -euxo pipefail
+          xcodebuild -resolvePackageDependencies -project LinphoneApp.xcodeproj -scheme LinphoneAppTests \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/stock-spm" -onlyUsePackageVersionsFromResolvedFile \
+            2>&1 | tee "$RUNNER_TEMP/qualification/package-resolution.log"
+          git diff --exit-code HEAD -- LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          package="$RUNNER_TEMP/stock-spm/checkouts/linphone-sdk-swift-ios"
+          test "$(git -C "$package" rev-parse HEAD)" = "$EXPECTED_PACKAGE"
+      - name: Save verified Intel SwiftPM cache before compiling
+        if: steps.stock-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/stock-spm
+          key: ${{ steps.stock-cache.outputs.cache-primary-key }}
+      - name: Expose the verified SwiftPM checkout to the existing Crashlytics phase
+        run: |
+          set -euxo pipefail
+          expected="$RUNNER_TEMP/stock-spm"
+          derived="$RUNNER_TEMP/derived"
+          link="$derived/SourcePackages"
+          relative="checkouts/firebase-ios-sdk/Crashlytics/run"
+          test -x "$expected/$relative" || { echo "::error::Firebase Crashlytics script missing from the resolved SwiftPM checkout"; exit 1; }
+          mkdir -p "$derived"
+          if [[ -L "$link" ]]; then
+            [[ "$(readlink "$link")" == "$expected" ]] || { echo "::error::Unexpected SourcePackages symlink: $link"; exit 1; }
+          elif [[ -e "$link" ]]; then
+            echo "::error::Refusing to overwrite an existing SourcePackages path: $link"
+            exit 1
+          else
+            ln -s "$expected" "$link"
+          fi
+          [[ -x "$link/$relative" && "$link/$relative" -ef "$expected/$relative" ]] || { echo "::error::Crashlytics path does not resolve to the verified checkout"; exit 1; }
+      - name: Link only the hosted XCTest to the same published dynamic Linphone framework
+        run: |
+          set -euxo pipefail
+          sdk="$RUNNER_TEMP/stock-spm/artifacts/linphone-sdk-swift-ios/linphone/linphone.xcframework/ios-arm64_x86_64-simulator/linphone.framework/linphone"
+          if [[ ! -f "$sdk" ]]; then
+            sdk=$(python3 - "$RUNNER_TEMP/stock-spm/artifacts/linphone-sdk-swift-ios/linphone/linphone.xcframework" <<'PY'
+          import plistlib, sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          for entry in plistlib.loads((root / "Info.plist").read_bytes())["AvailableLibraries"]:
+              if entry["SupportedPlatform"] == "ios" and entry.get("SupportedPlatformVariant") == "simulator" and "x86_64" in entry["SupportedArchitectures"]:
+                  print(root / entry["LibraryIdentifier"] / entry["LibraryPath"] / "linphone")
+                  break
+          PY
+            )
+          fi
+          test -f "$sdk"
+          otool -arch x86_64 -hv "$sdk" > "$RUNNER_TEMP/qualification/linphone-mach-header.txt"
+          grep -w DYLIB "$RUNNER_TEMP/qualification/linphone-mach-header.txt"
+          otool -arch x86_64 -D "$sdk" > "$RUNNER_TEMP/qualification/linphone-install-name.txt"
+          grep -Fx '@rpath/linphone.framework/linphone' "$RUNNER_TEMP/qualification/linphone-install-name.txt"
+          nm -arch x86_64 -gUj "$sdk" > "$RUNNER_TEMP/qualification/linphone-exports.txt"
+          grep -Fx _linphone_factory_get "$RUNNER_TEMP/qualification/linphone-exports.txt"
+          grep -Fx _linphone_call_stop_recording "$RUNNER_TEMP/qualification/linphone-exports.txt"
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          p = Path("LinphoneApp.xcodeproj/project.pbxproj")
+          s = p.read_text()
+          for ident, configuration in (("C6E408B62F8E1A33003E0F8C", "Debug"), ("C6E408B72F8E1A33003E0F8C", "Release")):
+              pattern = rf"(\t\t{ident} /\* {configuration} \*/ = \{{\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = \{{\n)(.*?)(\n\t\t\t\}};)"
+              match = re.search(pattern, s, re.S)
+              assert match and "org.linphone.LinphoneAppTests" in match[2] and "OTHER_LDFLAGS" not in match[2], (ident, configuration)
+              body = '\t\t\t\tOTHER_LDFLAGS = ("$(inherited)", "-framework", linphone);\n' + match[2]
+              s = s[:match.start(2)] + body + s[match.end(2):]
+          p.write_text(s)
+          PY
+          git diff --check
+          git diff -- "$GITHUB_WORKSPACE/LinphoneApp.xcodeproj/project.pbxproj" > "$RUNNER_TEMP/qualification/hosted-test-linkage.diff"
+      - name: Boot the iOS simulator
+        run: |
+          set -euxo pipefail
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
+          device=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["devices"]; print(next(v["udid"] for r in sorted(d,reverse=True) if r.endswith(".iOS-26-5") for v in d[r] if v.get("isAvailable") and v["name"].startswith("iPhone")))' "$RUNNER_TEMP/devices.json")
+          echo "SIM_UDID=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+      - name: Run stock SDK hosted auto-start test only
+        id: test
+        timeout-minutes: 100
+        run: |
+          set -euxo pipefail
+          xcodebuild test -project LinphoneApp.xcodeproj -scheme LinphoneAppTests \
+            -destination "platform=iOS Simulator,id=$SIM_UDID" -derivedDataPath "$RUNNER_TEMP/derived" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/stock-spm" -onlyUsePackageVersionsFromResolvedFile \
+            -parallel-testing-enabled NO -only-testing:LinphoneAppTests/StockSDKAutoStartTests \
+            -resultBundlePath "$RUNNER_TEMP/qualification/stock-auto.xcresult" \
+            ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=arm64 \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            2>&1 | tee "$RUNNER_TEMP/qualification/stock-auto.log"
+      - name: Decode the four mono recordings
+        if: steps.test.outcome == 'success'
+        run: |
+          set -euxo pipefail
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          data=$(xcrun simctl get_app_container "$SIM_UDID" org.linphone.phone data)
+          for direction in incoming outgoing; do
+            for scope in local sip; do
+              file="$data/Documents/recording-qualification/stock-$direction-auto-allowed-$scope.mkv"
+              test -s "$file"
+              cp "$file" "$RUNNER_TEMP/qualification/"
+              channels=$(ffprobe -v error -select_streams a:0 -show_entries stream=channels -of csv=p=0 "$file")
+              test "$channels" = 1
+              bytes=$(ffmpeg -v error -i "$file" -map 0:a:0 -f s16le -ac 1 -ar 8000 - | wc -c)
+              test "$bytes" -ge 48000
+              echo "$direction / $scope: $bytes decoded bytes, mono" | tee -a "$RUNNER_TEMP/qualification/audio.txt"
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stock-ios-master-autostart-intel-evidence
+          path: ${{ runner.temp }}/qualification
+          retention-days: 7
