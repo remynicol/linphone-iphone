@@ -139,7 +139,19 @@ final class IsolatedRecorderIndicatorTests: XCTestCase {
         linphone_core_set_play_file(peer, remote.path)
         linphone_core_set_record_file(peer, directory.appendingPathComponent("indicator-peer-rx.wav").path)
 
-        let port = try onApplicationCore { core -> Int32 in
+        // The shipping app deliberately defaults to unbound UDP (-2).
+        // Enable only an ephemeral UDP listener in this isolated XCTest host.
+        let originalTransports = try XCTUnwrap(try onApplicationCore {
+            linphone_core_get_transports($0.getCobject)
+        })
+        defer {
+            _ = try? onApplicationCore { core in
+                linphone_core_terminate_all_calls(core.getCobject)
+                _ = linphone_core_set_transports(core.getCobject, originalTransports)
+            }
+            linphone_transports_unref(originalTransports)
+        }
+        let configured = try onApplicationCore { core -> Bool in
             let raw = core.getCobject
             AppServices.corePreferences.automaticallyStartCallRecording = false
             AppServices.corePreferences.disableCallRecordings = false
@@ -147,15 +159,22 @@ final class IsolatedRecorderIndicatorTests: XCTestCase {
             linphone_core_set_use_files(raw, 1)
             linphone_core_set_play_file(raw, local.path)
             linphone_core_set_record_file(raw, self.directory.appendingPathComponent("indicator-local-rx.wav").path)
-            guard let transports = linphone_core_get_transports_used(raw) else { return 0 }
+            guard let transports = linphone_core_get_transports(raw) else { return false }
             defer { linphone_transports_unref(transports) }
-            return linphone_transports_get_udp_port(transports)
+            linphone_transports_set_udp_port(transports, -1)
+            return linphone_core_set_transports(raw, transports) == 0
         }
-        XCTAssertGreaterThan(port, 0)
-        guard port > 0 else { return }
-        defer {
-            _ = try? onApplicationCore { core in linphone_core_terminate_all_calls(core.getCobject) }
+        guard configured else { XCTFail("Could not configure ephemeral UDP in the test host"); return }
+        var port: Int32 = -2
+        let bound = appWait(peer, seconds: 5) {
+            port = (try? self.onApplicationCore { core -> Int32 in
+                guard let used = linphone_core_get_transports_used(core.getCobject) else { return -2 }
+                defer { linphone_transports_unref(used) }
+                return linphone_transports_get_udp_port(used)
+            }) ?? -2
+            return port > 0
         }
+        guard bound else { XCTFail("Application test UDP listener did not bind: \(port)"); return }
         let factory = try XCTUnwrap(linphone_factory_get())
         let addr = try XCTUnwrap(linphone_factory_create_address(factory, "sip:app@127.0.0.1:\(port);transport=udp"))
         defer { linphone_address_unref(addr) }
