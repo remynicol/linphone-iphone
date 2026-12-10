@@ -97,6 +97,33 @@ jobs:
             ln -s "$expected" "$link"
           fi
           [[ -x "$link/$relative" && "$link/$relative" -ef "$expected/$relative" ]] || { echo "::error::Crashlytics path does not resolve to the verified checkout"; exit 1; }
+      - name: Link only the hosted XCTest to the same published dynamic Linphone framework
+        run: |
+          set -euxo pipefail
+          sdk="$RUNNER_TEMP/stock-spm/artifacts/linphone-sdk-swift-ios/linphone/linphone.xcframework/ios-arm64_x86_64-simulator/linphone.framework/linphone"
+          test -f "$sdk"
+          otool -arch x86_64 -hv "$sdk" > "$RUNNER_TEMP/qualification/linphone-mach-header.txt"
+          grep -w DYLIB "$RUNNER_TEMP/qualification/linphone-mach-header.txt"
+          otool -arch x86_64 -D "$sdk" > "$RUNNER_TEMP/qualification/linphone-install-name.txt"
+          grep -Fx '@rpath/linphone.framework/linphone' "$RUNNER_TEMP/qualification/linphone-install-name.txt"
+          nm -arch x86_64 -gUj "$sdk" > "$RUNNER_TEMP/qualification/linphone-exports.txt"
+          grep -Fx _linphone_factory_get "$RUNNER_TEMP/qualification/linphone-exports.txt"
+          grep -Fx _linphone_call_stop_recording "$RUNNER_TEMP/qualification/linphone-exports.txt"
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          p = Path("LinphoneApp.xcodeproj/project.pbxproj")
+          s = p.read_text()
+          for ident, configuration in (("C6E408B62F8E1A33003E0F8C", "Debug"), ("C6E408B72F8E1A33003E0F8C", "Release")):
+              pattern = rf"(\t\t{ident} /\* {configuration} \*/ = \{{\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = \{{\n)(.*?)(\n\t\t\t\}};)"
+              match = re.search(pattern, s, re.S)
+              assert match and "org.linphone.LinphoneAppTests" in match[2] and "OTHER_LDFLAGS" not in match[2], (ident, configuration)
+              body = '\t\t\t\tOTHER_LDFLAGS = ("$(inherited)", "-framework", linphone);\n' + match[2]
+              s = s[:match.start(2)] + body + s[match.end(2):]
+          p.write_text(s)
+          PY
+          git diff --check
+          git diff -- "$GITHUB_WORKSPACE/LinphoneApp.xcodeproj/project.pbxproj" > "$RUNNER_TEMP/qualification/hosted-test-linkage.diff"
       - name: Boot the iOS simulator
         run: |
           set -euxo pipefail
