@@ -251,6 +251,11 @@ jobs:
         if: always() && steps.boot.outcome == 'success'
         run: |
           set -euo pipefail
+          # Xcode copies this resource even with -only-testing. The isolated
+          # XCTest below does not use the private Cucumber specifications.
+          if [ ! -d TestsFeatures/Features ]; then
+            mkdir -p TestsFeatures/Features
+          fi
           python -u ci/sip_registrar.py > "$RUNNER_TEMP/qualification/ui-sip-registrar.log" 2>&1 &
           registrar=$!
           trap 'kill "$registrar" 2>/dev/null || true' EXIT
