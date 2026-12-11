@@ -474,13 +474,13 @@ class TelecomManager: ObservableObject {
 				!AppServices.corePreferences.disableCallRecordings,
 				!data.isConference, call.conference == nil, call.callLog?.wasConference() != true,
 				let address = call.remoteAddress, core.findConferenceInformationFromUri(uri: address) == nil,
-				let path = call.params?.recordFile, !path.isEmpty,
-				!call.isRecording else { return false }
+				let params = call.params, let path = params.recordFile, !path.isEmpty,
+				!params.isRecording else { return false }
 			return true
 		}) else { return }
 
 		call.startRecording()
-		if call.isRecording {
+		if call.params?.isRecording == true {
 			DispatchQueue.main.async {
 				ToastViewModel.shared.show("Success_call_is_being_recorded")
 			}
