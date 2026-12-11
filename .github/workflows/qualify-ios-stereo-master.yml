@@ -209,8 +209,16 @@ jobs:
           xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
           device=$(python -c 'import json,sys; d=json.load(open(sys.argv[1]))["devices"]; print(next(v["udid"] for r in sorted(d,reverse=True) if "iOS-26" in r for v in d[r] if v.get("isAvailable") and v["name"].startswith("iPhone")))' "$RUNNER_TEMP/devices.json")
           echo "SIM_UDID=$device" >> "$GITHUB_ENV"
-          xcrun simctl boot "$device" || true
-          xcrun simctl bootstatus "$device" -b
+          wait_for_boot() {
+            python -c 'import subprocess,sys; sys.exit(subprocess.run(["xcrun","simctl","bootstatus",sys.argv[1],"-b"],timeout=480).returncode)' "$1"
+          }
+          if ! wait_for_boot "$device"; then
+            echo "::warning::Simulator boot failed or timed out; retrying on a reset runner simulator"
+            xcrun simctl list devices
+            xcrun simctl shutdown "$device" || true
+            xcrun simctl erase "$device"
+            wait_for_boot "$device"
+          fi
           xcrun simctl install "$device" "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/LinphoneApp.app"
           xcrun simctl privacy "$device" grant microphone org.linphone.phone || true
           xcrun simctl privacy "$device" grant contacts org.linphone.phone || true
