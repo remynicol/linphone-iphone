@@ -127,7 +127,7 @@ jobs:
           ditto -x -k "$archive" "$dir/extracted"
           doxygen_bin="$(find "$dir/extracted" -type f -name doxygen -print -quit)"
           test -n "$doxygen_bin" && test -x "$doxygen_bin"
-          xcrun lipo -verify_arch x86_64 "$doxygen_bin"
+          xcrun lipo "$doxygen_bin" -verify_arch x86_64
           test "$("$doxygen_bin" --version | awk '{print $1}')" = 1.18.0
           dirname "$doxygen_bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
