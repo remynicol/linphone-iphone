@@ -8,7 +8,7 @@ permissions:
 jobs:
   device:
     name: Unsigned iPhone ARM64 (${{ matrix.feature }})
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 180
     strategy:
       fail-fast: false
@@ -40,10 +40,16 @@ jobs:
           set -euxo pipefail
           test "$(git rev-parse HEAD)" = "$APP_SHA"
           git diff --exit-code "$APP_SHA" HEAD -- Linphone LinphoneApp.xcodeproj msgNotificationService linphoneExtension intentsExtension
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = x86_64
           sudo xcode-select -s /Applications/Xcode_26.5.app/Contents/Developer
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 26.5
+          probe="$RUNNER_TEMP/iphoneos-arm64-probe"
+          printf '%s\n' 'int main(void) { return 0; }' | xcrun --sdk iphoneos clang \
+            -target arm64-apple-ios17.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" \
+            -x c - -o "$probe"
+          test "$(xcrun lipo -archs "$probe")" = arm64
+          xcrun vtool -show-build "$probe" | grep -Eq 'platform[[:space:]]+IOS([[:space:]]|$)'
           mkdir -p "$RUNNER_TEMP/qualification"
           printf 'SDK=%s\nAPP=%s\nCI=%s\n' "$SDK_SHA" "$APP_SHA" "$GITHUB_SHA" > "$RUNNER_TEMP/qualification/revisions.txt"
       - name: Load pinned local-SDK project helper
@@ -66,16 +72,16 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/linphone-sdk/spm-ios/linphone-sdk-swift-ios
-          key: ios-spm-v1-macos26-xcode265-iphoneos-arm64-mkv-${{ env.SDK_SHA }}
+          key: ios-spm-v1-macos26-xcode265-intel-iphoneos-arm64-mkv-${{ env.SDK_SHA }}
       - name: Restore native compilation cache
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         id: native-cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ios-ccache-v1-xcode265-iphoneos-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ios-ccache-v1-xcode265-intel-iphoneos-arm64-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            ios-ccache-v1-xcode265-iphoneos-arm64-
+            ios-ccache-v1-xcode265-intel-iphoneos-arm64-
       - name: Restore third-party Swift dependencies
         id: swiftpm-cache
         continue-on-error: true
@@ -143,7 +149,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/linphone-sdk/spm-ios/linphone-sdk-swift-ios
-          key: ios-spm-v1-macos26-xcode265-iphoneos-arm64-mkv-${{ env.SDK_SHA }}
+          key: ios-spm-v1-macos26-xcode265-intel-iphoneos-arm64-mkv-${{ env.SDK_SHA }}
       - name: Native cache statistics
         if: always() && steps.sdk-cache.outputs.cache-hit != 'true'
         run: ccache --show-stats || true
