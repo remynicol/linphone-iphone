@@ -11,8 +11,8 @@ jobs:
     runs-on: macos-26-intel
     timeout-minutes: 300
     env:
-      SDK_SHA: ce1c60438b388acf1078f7d4464554a1eb6dbd22
-      APP_SHA: 7517be18de045abfe23d29fbe0dcffa5f121134e
+      SDK_SHA: 8dbaed2b68c645d07dae5e3b8c6e5ec2da963fe1
+      APP_SHA: 566e27e23ef3326334cd67b28285edaf5a22778a
       HARNESS_SHA: 8badb38f67b8817fc4ba8ab95423a669ae36fe35
       CCACHE_DIR: /Users/runner/.cache/linphone-ccache
       CCACHE_MAXSIZE: 3G
@@ -21,12 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 566e27e23ef3326334cd67b28285edaf5a22778a
           fetch-depth: 0
           persist-credentials: false
       - name: Verify pinned app and select Xcode
         run: |
           set -euxo pipefail
-          git merge-base --is-ancestor "$APP_SHA" HEAD
+          test "$(git rev-parse HEAD)" = "$APP_SHA"
           git diff --exit-code "$APP_SHA" HEAD -- Linphone LinphoneApp.xcodeproj msgNotificationService linphoneExtension intentsExtension
           test "$(uname -m)" = x86_64
           sudo xcode-select -s /Applications/Xcode_26.5.app/Contents/Developer
