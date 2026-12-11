@@ -1,0 +1,133 @@
+name: iOS master physical iPhone unsigned build (SDK 5.5.39)
+on:
+  push:
+    branches: [qualification/ios-master-device-5539]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-master-device-5539
+  cancel-in-progress: false
+jobs:
+  simulator:
+    runs-on: macos-26-intel
+    timeout-minutes: 120
+    env:
+      EXPECTED_DRAFT: 01b30b46a4c92bed51e5b176a7e0533107e5c569
+      EXPECTED_PACKAGE: e60ec7bfc55f78eb0f0bbc8e847508b803b2d35f
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the exact draft and published package lock
+        run: |
+          set -euxo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          equal() {
+            if [[ "$1" != "$2" ]]; then fail "$3: expected [$2], got [$1]"; fi
+          }
+          parent=$(git rev-parse --verify HEAD^) || fail "Could not resolve the amended draft"
+          equal "$parent" "$EXPECTED_DRAFT" "Unexpected draft parent"
+          ci_files=$(git diff --name-only "$EXPECTED_DRAFT" HEAD) || fail "Cannot compare against exact draft"
+          equal "$ci_files" .github/workflows/ios-master-device-5539.yml "Unexpected changes against draft"
+          equal "$(uname -m)" x86_64 "Incorrect runner architecture"
+          sudo xcode-select -s /Applications/Xcode_26.5.app/Contents/Developer || fail "Xcode 26.5 not available"
+          xcode_version=$(xcodebuild -version) || fail "Cannot read Xcode version"
+          equal "$(printf '%s\n' "$xcode_version" | sed -n '1p')" "Xcode 26.5" "Incorrect Xcode version"
+          printf '%s\n' "$xcode_version"
+          mkdir -p "$RUNNER_TEMP/qualification"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = Path("LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
+          l = next(pin for pin in json.loads(p.read_text())["pins"] if pin["identity"] == "linphone-sdk-swift-ios")
+          assert l["location"] == "https://github.com/BelledonneCommunications/linphone-sdk-swift-ios.git", l
+          assert l["state"] == {"revision": os.environ["EXPECTED_PACKAGE"], "version": "5.5.39"}, l
+          print(l)
+          PY
+      - name: Restore exact Intel SwiftPM cache
+        id: stock-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/stock-spm
+          key: ios-stock-macos26-xcode265-x86_64-spm-v1-${{ hashFiles('LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - name: Resolve only locked published packages
+        run: |
+          set -euxo pipefail
+          xcodebuild -resolvePackageDependencies -project LinphoneApp.xcodeproj -scheme Linphone \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/stock-spm" -onlyUsePackageVersionsFromResolvedFile \
+            2>&1 | tee "$RUNNER_TEMP/qualification/package-resolution.log"
+          git diff --exit-code HEAD -- LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          package="$RUNNER_TEMP/stock-spm/checkouts/linphone-sdk-swift-ios"
+          test "$(git -C "$package" rev-parse HEAD)" = "$EXPECTED_PACKAGE"
+      - name: Save verified Intel SwiftPM cache before compiling
+        if: steps.stock-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/stock-spm
+          key: ${{ steps.stock-cache.outputs.cache-primary-key }}
+      - name: Expose the verified SwiftPM checkout to the existing Crashlytics phase
+        run: |
+          set -euxo pipefail
+          expected="$RUNNER_TEMP/stock-spm"
+          derived="$RUNNER_TEMP/derived"
+          link="$derived/SourcePackages"
+          relative="checkouts/firebase-ios-sdk/Crashlytics/run"
+          test -x "$expected/$relative" || { echo "::error::Firebase Crashlytics script missing from the resolved SwiftPM checkout"; exit 1; }
+          mkdir -p "$derived"
+          if [[ -L "$link" ]]; then
+            [[ "$(readlink "$link")" == "$expected" ]] || { echo "::error::Unexpected SourcePackages symlink: $link"; exit 1; }
+          elif [[ -e "$link" ]]; then
+            echo "::error::Refusing to overwrite an existing SourcePackages path: $link"
+            exit 1
+          else
+            ln -s "$expected" "$link"
+          fi
+          [[ -x "$link/$relative" && "$link/$relative" -ef "$expected/$relative" ]] || { echo "::error::Crashlytics path does not resolve to the verified checkout"; exit 1; }
+      - name: Build unsigned for a physical iPhone
+        timeout-minutes: 100
+        run: |
+          set -euxo pipefail
+          xcodebuild build -project LinphoneApp.xcodeproj -scheme Linphone -configuration Debug \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/derived" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/stock-spm" -onlyUsePackageVersionsFromResolvedFile \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY= CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            2>&1 | tee "$RUNNER_TEMP/qualification/device-build.log"
+      - name: Verify and package the unsigned device bundle
+        run: |
+          set -euxo pipefail
+          app="$RUNNER_TEMP/derived/Build/Products/Debug-iphoneos/LinphoneApp.app"
+          exe="$app/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
+          test "$(xcrun lipo -archs "$exe")" = arm64
+          xcrun vtool -show-build "$exe" > "$RUNNER_TEMP/qualification/macho-platform.txt"
+          grep -Eq 'platform[[:space:]]+IOS([[:space:]]|$)' "$RUNNER_TEMP/qualification/macho-platform.txt"
+          test ! -f "$app/embedded.mobileprovision"
+          test ! -e "$app/_CodeSignature"
+          out="$RUNNER_TEMP/device-artifact"
+          mkdir -p "$out"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$out/LinphoneApp-iphoneos-arm64-unsigned.zip"
+          cp "$RUNNER_TEMP/qualification/macho-platform.txt" "$out/"
+          {
+            echo "Exact iPhone draft source: $EXPECTED_DRAFT"
+            echo "Official Swift SDK: 5.5.39 ($EXPECTED_PACKAGE)"
+            echo "Target: iphoneos arm64; unsigned Debug .app, not directly installable."
+            echo "A contributor must sign/provision the app and each included extension with suitable capabilities on their own Apple/Xcode setup."
+            xcodebuild -version
+          } > "$out/README.txt"
+          cd "$out"
+          shasum -a 256 LinphoneApp-iphoneos-arm64-unsigned.zip > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LinphoneApp-iphoneos-arm64-unsigned
+          path: ${{ runner.temp }}/device-artifact
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: draft-ios-device-build-diagnostics
+          path: ${{ runner.temp }}/qualification
+          retention-days: 7
