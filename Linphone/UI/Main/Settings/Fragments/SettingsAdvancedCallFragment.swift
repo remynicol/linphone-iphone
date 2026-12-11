@@ -74,8 +74,7 @@ struct SettingsAdvancedCallFragment: View {
 											.default_text_style_700(styleSize: 15)
 										Text(String(localized: "settings_calls_separate_recording_channels_subtitle",
 													defaultValue: "Your voice on the left, the remote voice on the right."))
-											.foregroundColor(Color.grayMain2c500)
-											.default_text_style(styleSize: 14)
+											.text_style(fontSize: 14, fontWeight: 400, fontColor: Color.grayMain2c500)
 									}
 									.fixedSize(horizontal: false, vertical: true)
 								}
