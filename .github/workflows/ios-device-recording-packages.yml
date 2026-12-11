@@ -113,9 +113,23 @@ jobs:
           printf '%s\n' 'meson==1.12.1 --hash=sha256:930bc7542cbd9f57009e182fd014eba48cf1a0180a7b9006d2d32d8f168d8b02' > "$RUNNER_TEMP/meson-requirement.txt"
           "$RUNNER_TEMP/python/bin/python" -m pip install --only-binary=:all: --require-hashes --timeout 20 --retries 2 -r "$RUNNER_TEMP/meson-requirement.txt"
           test "$("$RUNNER_TEMP/python/bin/meson" --version)" = 1.12.1
-          for tool in ninja yasm nasm pkgconf autoconf automake libtool gettext doxygen gnu-sed; do
+          for tool in ninja yasm nasm pkgconf autoconf automake libtool gettext gnu-sed; do
             brew list --versions "$tool" >/dev/null 2>&1 || brew install "$tool"
           done
+          # Swift wrapper generation needs Doxygen XML even without HTML docs.
+          # The official Intel CLI avoids Homebrew rebuilding CMake and fmt.
+          dir="$RUNNER_TEMP/qual-doxygen"
+          archive="$dir/doxygen-1.18.0-mac-intel.zip"
+          mkdir -p "$dir"
+          curl --fail --silent --show-error --location --retry 2 --max-time 90 \
+            https://github.com/doxygen/doxygen/releases/download/Release_1_18_0/doxygen-1.18.0-mac-intel.zip -o "$archive"
+          printf '%s  %s\n' 8045d72f6f900fd430042339c1493d6eefcc85a7f990361fb57685682f16a2f9 "$archive" | shasum -a 256 -c -
+          ditto -x -k "$archive" "$dir/extracted"
+          doxygen_bin="$(find "$dir/extracted" -type f -name doxygen -print -quit)"
+          test -n "$doxygen_bin" && test -x "$doxygen_bin"
+          xcrun lipo -verify_arch x86_64 "$doxygen_bin"
+          test "$("$doxygen_bin" --version | awk '{print $1}')" = 1.18.0
+          dirname "$doxygen_bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
           echo "$(brew --prefix gettext)/bin" >> "$GITHUB_PATH"
       - name: Clone pinned SDK and compile the device slice
