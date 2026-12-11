@@ -58,17 +58,50 @@ jobs:
             ~/Library/Caches/org.swift.swiftpm
             ${{ runner.temp }}/derived/SourcePackages
           key: ios-swiftpm-v1-xcode265-x86_64-indicator-${{ hashFiles('LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-      - name: Install build tools
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Prepare Python helpers
+        timeout-minutes: 5
         run: |
           set -euxo pipefail
-          for tool in ninja yasm nasm ccache meson pkgconf autoconf automake libtool gettext doxygen gnu-sed ffmpeg; do
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/python" -m pip install --only-binary=:all: --timeout 20 --retries 2 six pystache
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
+      - name: Install SDK build tools on cache miss
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 20
+        env:
+          HOMEBREW_NO_INSTALL_UPGRADE: 1
+        run: |
+          set -euxo pipefail
+          for tool in ninja yasm nasm meson pkgconf autoconf automake libtool gettext doxygen gnu-sed; do
             brew list --versions "$tool" >/dev/null 2>&1 || brew install "$tool"
           done
           echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
           echo "$(brew --prefix gettext)/bin" >> "$GITHUB_PATH"
-          python3 -m venv "$RUNNER_TEMP/python"
-          "$RUNNER_TEMP/python/bin/python" -m pip install six pystache
-          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
+      - name: Prepare audio verification tools
+        timeout-minutes: 5
+        run: |
+          set -euxo pipefail
+          # Intel Homebrew does not provide current bottles on this runner.
+          dir="$RUNNER_TEMP/qual-ffmpeg"
+          mkdir -p "$dir"
+          base="https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1"
+          fetch_audio_tool() {
+            local name="$1" digest="$2" archive="$dir/$1.gz"
+            curl --fail --silent --show-error --location --retry 2 --max-time 60 \
+              "$base/$name-darwin-x64.gz" -o "$archive"
+            printf '%s  %s\n' "$digest" "$archive" | shasum -a 256 -c -
+            gzip -dc "$archive" > "$dir/$name"
+            chmod 755 "$dir/$name"
+          }
+          fetch_audio_tool ffmpeg 929b375c1182d956c51f7ac25e0b2b0411fb01f6f407aa15c9758efeb4242106
+          fetch_audio_tool ffprobe d4da574d6e2e197bd259b47d69cf262df9e312af24ad960444f6d806d3d4c186
+          "$dir/ffmpeg" -version
+          "$dir/ffprobe" -version
+          echo "$dir" >> "$GITHUB_PATH"
       - name: Clone pinned SDK and compile the Intel simulator slice
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: |
@@ -93,7 +126,7 @@ jobs:
           p.write_text(s.replace(old, new))
           PY
           export CCACHE_BASEDIR="$RUNNER_TEMP/linphone-sdk"
-          ccache --zero-stats
+          if command -v ccache >/dev/null 2>&1; then ccache --zero-stats; fi
           cmake --preset=ios-sdk -G Ninja -B spm-ios \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DLINPHONESDK_IOS_ARCHS=x86_64 \
@@ -111,7 +144,7 @@ jobs:
           key: ios-spm-v1-macos26-xcode265-x86_64-simulator-mkv-${{ env.SDK_SHA }}
       - name: Native cache statistics
         if: always() && steps.sdk-cache.outputs.cache-hit != 'true'
-        run: ccache --show-stats || true
+        run: if command -v ccache >/dev/null 2>&1; then ccache --show-stats || true; fi
       - name: Save native cache even after failure
         if: always() && steps.native-cache.outputs.cache-primary-key != ''
         uses: actions/cache/save@v4
