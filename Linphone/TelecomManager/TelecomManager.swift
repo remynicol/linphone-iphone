@@ -32,8 +32,14 @@ class CallAppData: NSObject {
 	var batteryWarningShown = false
 	var videoRequested = false /*set when user has requested for video*/
 	var isConference = false
-	// Consumed on the first StreamsRunning event, even when automatic recording is disabled.
-	var automaticRecordingDecisionMade = false
+	private var automaticRecordingDecisionMade = false
+
+	// Decide once per call, even when the first media event is ineligible.
+	func consumeAutomaticRecordingDecision(when isEligible: () -> Bool) -> Bool {
+		guard !automaticRecordingDecisionMade else { return false }
+		automaticRecordingDecisionMade = true
+		return isEligible()
+	}
 	
 }
 
@@ -462,15 +468,16 @@ class TelecomManager: ObservableObject {
 	}
 	
 	private func startAutomaticRecordingIfNeeded(core: Core, call: Call) {
-		guard let data = TelecomManager.getAppData(sCall: call), !data.automaticRecordingDecisionMade else { return }
-		// Consume before calling the SDK: starting recording can cause further call-state callbacks.
-		data.automaticRecordingDecisionMade = true
-		guard AppServices.corePreferences.automaticallyStartCallRecording,
-			!AppServices.corePreferences.disableCallRecordings,
-			!data.isConference, call.conference == nil, call.callLog?.wasConference() != true,
-			let address = call.remoteAddress, core.findConferenceInformationFromUri(uri: address) == nil,
-			let path = call.params?.recordFile, !path.isEmpty,
-			!call.isRecording else { return }
+		guard let data = TelecomManager.getAppData(sCall: call) else { return }
+		guard data.consumeAutomaticRecordingDecision(when: {
+			guard AppServices.corePreferences.automaticallyStartCallRecording,
+				!AppServices.corePreferences.disableCallRecordings,
+				!data.isConference, call.conference == nil, call.callLog?.wasConference() != true,
+				let address = call.remoteAddress, core.findConferenceInformationFromUri(uri: address) == nil,
+				let path = call.params?.recordFile, !path.isEmpty,
+				!call.isRecording else { return false }
+			return true
+		}) else { return }
 
 		call.startRecording()
 		if call.isRecording {
