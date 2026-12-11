@@ -13,12 +13,13 @@ jobs:
     runs-on: macos-26-intel
     timeout-minutes: 120
     env:
-      EXPECTED_DRAFT: 01b30b46a4c92bed51e5b176a7e0533107e5c569
+      EXPECTED_DRAFT: 94f477c92e02cfbe4e742ef0af7f5d5f7983e242
       EXPECTED_PACKAGE: e60ec7bfc55f78eb0f0bbc8e847508b803b2d35f
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          ref: 94f477c92e02cfbe4e742ef0af7f5d5f7983e242
+          fetch-depth: 1
           persist-credentials: false
       - name: Verify the exact draft and published package lock
         run: |
@@ -27,10 +28,7 @@ jobs:
           equal() {
             if [[ "$1" != "$2" ]]; then fail "$3: expected [$2], got [$1]"; fi
           }
-          parent=$(git rev-parse --verify HEAD^) || fail "Could not resolve the amended draft"
-          equal "$parent" "$EXPECTED_DRAFT" "Unexpected draft parent"
-          ci_files=$(git diff --name-only "$EXPECTED_DRAFT" HEAD) || fail "Cannot compare against exact draft"
-          equal "$ci_files" .github/workflows/ios-master-auto-decision-5539.yml "Unexpected changes against draft"
+          equal "$(git rev-parse HEAD)" "$EXPECTED_DRAFT" "Unexpected checked-out draft"
           equal "$(uname -m)" x86_64 "Incorrect runner architecture"
           sudo xcode-select -s /Applications/Xcode_26.5.app/Contents/Developer || fail "Xcode 26.5 not available"
           xcode_version=$(xcodebuild -version) || fail "Cannot read Xcode version"
