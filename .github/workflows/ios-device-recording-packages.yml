@@ -1,4 +1,4 @@
-name: iOS device package (indicator only)
+name: iOS device packages (stereo and indicator independently)
 on:
   push:
     branches: [ci/ios-device-recording-packages]
@@ -14,6 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - feature: stereo
+            app: 566e27e23ef3326334cd67b28285edaf5a22778a
+            sdk: 8dbaed2b68c645d07dae5e3b8c6e5ec2da963fe1
           - feature: indicator
             app: 2f1783895edefde3cd304d68f637f21a0fb3eeec
             sdk: 263c36519097710c8cd60526c87787bbe372ba8d
@@ -106,7 +109,11 @@ jobs:
           HOMEBREW_NO_INSTALL_UPGRADE: 1
         run: |
           set -euxo pipefail
-          for tool in ninja yasm nasm meson pkgconf autoconf automake libtool gettext doxygen gnu-sed; do
+          # Meson is Python-only; the current Intel brew formula rebuilds a Python stack.
+          printf '%s\n' 'meson==1.12.1 --hash=sha256:930bc7542cbd9f57009e182fd014eba48cf1a0180a7b9006d2d32d8f168d8b02' > "$RUNNER_TEMP/meson-requirement.txt"
+          "$RUNNER_TEMP/python/bin/python" -m pip install --only-binary=:all: --require-hashes --timeout 20 --retries 2 -r "$RUNNER_TEMP/meson-requirement.txt"
+          test "$("$RUNNER_TEMP/python/bin/meson" --version)" = 1.12.1
+          for tool in ninja yasm nasm pkgconf autoconf automake libtool gettext doxygen gnu-sed; do
             brew list --versions "$tool" >/dev/null 2>&1 || brew install "$tool"
           done
           echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
