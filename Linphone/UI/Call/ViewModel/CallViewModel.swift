@@ -1039,7 +1039,7 @@ class CallViewModel: ObservableObject {
 	// Called on the core queue; SIP recording parameters may lag the local recorder.
 	private func localRecordingState(_ call: Call?) -> Bool {
 		guard let call = call, call.state != .End, call.state != .Error, call.state != .Released else { return false }
-		return call.isRecording
+		return call.isLocalRecordingActive
 	}
 
 	func refreshLocalRecordingState() {
