@@ -1,0 +1,115 @@
+name: iOS draft automatic recording regression (SDK 5.5.42, Intel)
+on:
+  push:
+    branches: [qualification/ios-draft-auto-decision-5452]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-draft-auto-decision-5452
+  cancel-in-progress: false
+jobs:
+  simulator:
+    runs-on: macos-26-intel
+    timeout-minutes: 120
+    env:
+      EXPECTED_DRAFT: 37cdef5dd1e433f432d24ee4bfc00f9a1a62d828
+      EXPECTED_PACKAGE: 9574105e04db626b31d137f168b0168f07f8ed6e
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the exact draft and published package lock
+        run: |
+          set -euxo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          equal() {
+            if [[ "$1" != "$2" ]]; then fail "$3: expected [$2], got [$1]"; fi
+          }
+          parent=$(git rev-parse --verify HEAD^) || fail "Could not resolve the amended draft"
+          equal "$parent" "$EXPECTED_DRAFT" "Unexpected draft parent"
+          ci_files=$(git diff --name-only "$EXPECTED_DRAFT" HEAD) || fail "Cannot compare against exact draft"
+          equal "$ci_files" .github/workflows/ios-draft-auto-decision-5452.yml "Unexpected changes against draft"
+          equal "$(uname -m)" x86_64 "Incorrect runner architecture"
+          sudo xcode-select -s /Applications/Xcode_26.5.app/Contents/Developer || fail "Xcode 26.5 not available"
+          xcode_version=$(xcodebuild -version) || fail "Cannot read Xcode version"
+          equal "$(printf '%s\n' "$xcode_version" | sed -n '1p')" "Xcode 26.5" "Incorrect Xcode version"
+          printf '%s\n' "$xcode_version"
+          mkdir -p "$RUNNER_TEMP/qualification"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = Path("LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
+          l = next(pin for pin in json.loads(p.read_text())["pins"] if pin["identity"] == "linphone-sdk-swift-ios")
+          assert l["location"] == "https://github.com/BelledonneCommunications/linphone-sdk-swift-ios.git", l
+          assert l["state"] == {"revision": os.environ["EXPECTED_PACKAGE"], "version": "5.5.42"}, l
+          print(l)
+          PY
+      - name: Restore exact Intel SwiftPM cache
+        id: stock-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/stock-spm
+          key: ios-stock-macos26-xcode265-x86_64-spm-v1-${{ hashFiles('LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - name: Resolve only locked published packages
+        run: |
+          set -euxo pipefail
+          xcodebuild -resolvePackageDependencies -project LinphoneApp.xcodeproj -scheme LinphoneAppTests \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/stock-spm" -onlyUsePackageVersionsFromResolvedFile \
+            2>&1 | tee "$RUNNER_TEMP/qualification/package-resolution.log"
+          git diff --exit-code HEAD -- LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          package="$RUNNER_TEMP/stock-spm/checkouts/linphone-sdk-swift-ios"
+          test "$(git -C "$package" rev-parse HEAD)" = "$EXPECTED_PACKAGE"
+      - name: Save verified Intel SwiftPM cache before compiling
+        if: steps.stock-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/stock-spm
+          key: ${{ steps.stock-cache.outputs.cache-primary-key }}
+      - name: Expose the verified SwiftPM checkout to the existing Crashlytics phase
+        run: |
+          set -euxo pipefail
+          expected="$RUNNER_TEMP/stock-spm"
+          derived="$RUNNER_TEMP/derived"
+          link="$derived/SourcePackages"
+          relative="checkouts/firebase-ios-sdk/Crashlytics/run"
+          test -x "$expected/$relative" || { echo "::error::Firebase Crashlytics script missing from the resolved SwiftPM checkout"; exit 1; }
+          mkdir -p "$derived"
+          if [[ -L "$link" ]]; then
+            [[ "$(readlink "$link")" == "$expected" ]] || { echo "::error::Unexpected SourcePackages symlink: $link"; exit 1; }
+          elif [[ -e "$link" ]]; then
+            echo "::error::Refusing to overwrite an existing SourcePackages path: $link"
+            exit 1
+          else
+            ln -s "$expected" "$link"
+          fi
+          [[ -x "$link/$relative" && "$link/$relative" -ef "$expected/$relative" ]] || { echo "::error::Crashlytics path does not resolve to the verified checkout"; exit 1; }
+      - name: Boot the iOS simulator
+        run: |
+          set -euxo pipefail
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
+          device=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["devices"]; print(next(v["udid"] for r in sorted(d,reverse=True) if r.endswith(".iOS-26-5") for v in d[r] if v.get("isAvailable") and v["name"].startswith("iPhone")))' "$RUNNER_TEMP/devices.json")
+          echo "SIM_UDID=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+      - name: Run only the native automatic recording regression
+        id: test
+        timeout-minutes: 100
+        run: |
+          set -euxo pipefail
+          xcodebuild test -project LinphoneApp.xcodeproj -scheme LinphoneAppTests \
+            -destination "platform=iOS Simulator,id=$SIM_UDID" -derivedDataPath "$RUNNER_TEMP/derived" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/stock-spm" -onlyUsePackageVersionsFromResolvedFile \
+            -parallel-testing-enabled NO -only-testing:LinphoneAppTests/AutomaticRecordingDecisionTests \
+            -resultBundlePath "$RUNNER_TEMP/qualification/draft-auto-decision.xcresult" \
+            ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=arm64 \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            2>&1 | tee "$RUNNER_TEMP/qualification/draft-auto-decision.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: draft-ios-auto-decision-5452-evidence
+          path: ${{ runner.temp }}/qualification
+          retention-days: 7
