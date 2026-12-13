@@ -1,7 +1,7 @@
 name: iOS isolated stereo on master (Intel)
 on:
   push:
-    branches: [qualification/ios-stereo-only-master]
+    branches: [ci/review-stereo-iphone-current-master]
     paths: ['.github/workflows/qualify-ios-stereo-master.yml']
   workflow_dispatch:
 permissions:
@@ -11,7 +11,7 @@ jobs:
     runs-on: macos-26-intel
     timeout-minutes: 300
     env:
-      SDK_SHA: 8dbaed2b68c645d07dae5e3b8c6e5ec2da963fe1
+      SDK_SHA: 807385c72e9cfa870626295d372b105f1b7c58db
       APP_SHA: 566e27e23ef3326334cd67b28285edaf5a22778a
       HARNESS_SHA: 8badb38f67b8817fc4ba8ab95423a669ae36fe35
       CCACHE_DIR: /Users/runner/.cache/linphone-ccache
