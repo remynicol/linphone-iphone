@@ -1,7 +1,7 @@
-name: iOS isolated mono WAV regression (restore official file recorder only)
+name: iOS mono/stereo WAV regression (sequential header reservation)
 on:
   push:
-    branches: [ci/review-stereo-iphone-mono-wav-recorder-ab]
+    branches: [ci/review-stereo-iphone-wav-placeholder]
     paths: ['.github/workflows/qualify-ios-stereo-master.yml']
   workflow_dispatch:
 permissions:
@@ -51,7 +51,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/linphone-sdk/spm-ios/linphone-sdk-swift-ios
-          key: ios-spm-recorder-ab-v1-macos26-xcode265-intel-simulator-mkv-${{ env.SDK_SHA }}
+          key: ios-spm-wav-placeholder-v1-macos26-xcode265-intel-simulator-mkv-${{ env.SDK_SHA }}
       - name: Restore native compilation cache
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         id: native-cache
@@ -140,13 +140,32 @@ jobs:
           git checkout --detach "$SDK_SHA"
           test "$(git rev-parse HEAD)" = "$SDK_SHA"
           recorder=mediastreamer2/src/audiofilters/msfilerec.c
-          before="$(git rev-parse "$SDK_SHA:$recorder")"
-          original="$(git rev-parse "0732da18cba49893a88dfc0a22398fd4c2abbc62:$recorder")"
-          test "$before" != "$original"
-          git show "0732da18cba49893a88dfc0a22398fd4c2abbc62:$recorder" > "$recorder"
-          test "$(git hash-object "$recorder")" = "$original"
+          test "$(git hash-object "$recorder")" = "$(git rev-parse "$SDK_SHA:$recorder")"
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("mediastreamer2/src/audiofilters/msfilerec.c")
+          s = p.read_text()
+          t = "\t"
+          old = '\n'.join([
+              t*2 + "/* Reserve the header before writing PCM. Rewriting it on close must",
+              t*2 + " * not overwrite the first samples or inflate the declared data size. */",
+              t*2 + "if (write_wav_header(s->fp, s->rate, s->nchannels, 0) != 0 ||",
+              t*2 + "    bctbx_file_seek(s->fp, (off_t)sizeof(wave_header_t), SEEK_SET) == BCTBX_VFS_ERROR) {",
+          ])
+          new = '\n'.join([
+              t*2 + "/* Reserve the WAV header with a sequential write, as in the legacy",
+              t*2 + " * recorder. Write the finalized header after draining the PCM writer. */",
+              t*2 + "wave_header_t placeholder = {0};",
+              t*2 + "if (bctbx_file_write2(s->fp, &placeholder, sizeof(placeholder)) != sizeof(placeholder)) {",
+              t*3 + 'ms_error("Could not reserve space for wave header.");',
+          ])
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, new))
+          PY
           test "$(git diff --name-only)" = "$recorder"
-          printf 'CI-only replacement: %s (%s -> %s)\n' "$recorder" "$before" "$original" | tee -a "$RUNNER_TEMP/qualification/revisions.txt"
+          git diff --check
+          git diff -- "$recorder" | tee "$RUNNER_TEMP/qualification/recorder-overlay.diff"
+          printf 'CI-only recorder blob: %s\n' "$(git hash-object "$recorder")" | tee -a "$RUNNER_TEMP/qualification/revisions.txt"
           git submodule init
           git config submodule.bcg729.url https://gitlab.linphone.org/BC/public/bcg729.git
           git config submodule.bcmatroska2.url https://gitlab.linphone.org/BC/public/bcmatroska2.git
@@ -178,7 +197,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/linphone-sdk/spm-ios/linphone-sdk-swift-ios
-          key: ios-spm-recorder-ab-v1-macos26-xcode265-intel-simulator-mkv-${{ env.SDK_SHA }}
+          key: ios-spm-wav-placeholder-v1-macos26-xcode265-intel-simulator-mkv-${{ env.SDK_SHA }}
       - name: Native cache statistics
         if: always() && steps.sdk-cache.outputs.cache-hit != 'true'
         run: command -v ccache >/dev/null 2>&1 && ccache --show-stats || true
@@ -216,9 +235,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/derived/Build
-          key: ios-xcode-build-recorder-ab-v1-macos26-xcode265-intel-${{ env.SDK_SHA }}-${{ env.APP_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ios-xcode-build-wav-placeholder-v1-macos26-xcode265-intel-${{ env.SDK_SHA }}-${{ env.APP_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            ios-xcode-build-recorder-ab-v1-macos26-xcode265-intel-${{ env.SDK_SHA }}-${{ env.APP_SHA }}-
+            ios-xcode-build-wav-placeholder-v1-macos26-xcode265-intel-${{ env.SDK_SHA }}-${{ env.APP_SHA }}-
       - name: Build simulator application
         id: build-sim
         run: |
@@ -252,7 +271,7 @@ jobs:
           xcrun simctl install "$device" "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/LinphoneApp.app"
           xcrun simctl privacy "$device" grant microphone org.linphone.phone || true
           xcrun simctl privacy "$device" grant contacts org.linphone.phone || true
-      - name: Test only the default mono WAV SIP recording
+      - name: Test mono and stereo WAV SIP recording
         id: media-tests
         if: always() && steps.boot.outcome == 'success'
         run: |
@@ -269,6 +288,7 @@ jobs:
           xcodebuild test -project LinphoneApp.xcodeproj -scheme LinphoneAppTests \
             -destination "platform=iOS Simulator,id=$SIM_UDID" -derivedDataPath "$RUNNER_TEMP/derived" \
             -parallel-testing-enabled NO -only-testing:LinphoneAppTests/RecordingQualificationTests/testDefaultWAV \
+            -only-testing:LinphoneAppTests/RecordingQualificationTests/testSeparateWAV \
             -resultBundlePath "$RUNNER_TEMP/qualification/SDK-recording.xcresult" \
             ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=arm64 \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
@@ -279,7 +299,7 @@ jobs:
           set -euxo pipefail
           data=$(xcrun simctl get_app_container "$SIM_UDID" org.linphone.phone data)
           mkdir -p "$RUNNER_TEMP/qualification/recordings"
-          for file in mono.wav; do
+          for file in mono.wav stereo.wav; do
             if test -f "$data/Documents/recording-qualification/$file"; then
               cp "$data/Documents/recording-qualification/$file" "$RUNNER_TEMP/qualification/recordings/"
             fi
@@ -291,15 +311,20 @@ jobs:
           import json
           import math
           import pathlib
+          import struct
           import subprocess
           import sys
           
           root = pathlib.Path(sys.argv[1])
           results = {}
           for suffix in ("wav",):
-              for mode in ("mono",):
+              for mode in ("mono", "stereo"):
                   path = root / f"{mode}.{suffix}"
                   assert path.is_file(), f"Missing recording: {path}"
+                  wav = path.read_bytes()
+                  assert wav[:4] == b"RIFF" and wav[8:16] == b"WAVEfmt " and wav[36:40] == b"data", path
+                  assert struct.unpack_from("<I", wav, 4)[0] == len(wav) - 8, path
+                  assert struct.unpack_from("<I", wav, 40)[0] == len(wav) - 44, path
                   meta = json.loads(subprocess.check_output([
                       "ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
                       "stream=channels,sample_rate,codec_name", "-of", "json", str(path)
