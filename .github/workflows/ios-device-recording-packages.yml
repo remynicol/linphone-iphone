@@ -140,7 +140,13 @@ jobs:
           git submodule init
           git config submodule.bcg729.url https://gitlab.linphone.org/BC/public/bcg729.git
           git config submodule.bcmatroska2.url https://gitlab.linphone.org/BC/public/bcmatroska2.git
-          git submodule update --init --recursive --jobs 4
+          for attempt in 1 2 3; do
+            if git submodule update --init --recursive --jobs 2; then break; fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep "$((attempt * 30))"
+          done
+          git submodule status --recursive | tee "$RUNNER_TEMP/qualification/submodules.txt"
+          if grep -Eq '^[-+U]' "$RUNNER_TEMP/qualification/submodules.txt"; then exit 1; fi
           # Preserve HOME in upstream's otherwise sanitized child CMake environment.
           # This local CI adjustment does not change the contribution source revision.
           python - <<'PY'
