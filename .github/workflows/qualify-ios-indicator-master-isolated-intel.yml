@@ -1,7 +1,7 @@
-name: iOS recorder indicator only (master, Intel)
+name: Qualify recorder indicator with current SDK on iPhone simulator
 on:
   push:
-    branches: [qualification/ios-indicator-master-isolated-intel]
+    branches: [ci/review-indicator-iphone-current-sdk]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,7 @@ jobs:
     runs-on: macos-26-intel
     timeout-minutes: 300
     env:
-      SDK_SHA: 263c36519097710c8cd60526c87787bbe372ba8d
+      SDK_SHA: d8b30675bd56dbcff1ae1cc90a49810a379f1768
       APP_SHA: 2f1783895edefde3cd304d68f637f21a0fb3eeec
       CCACHE_DIR: /Users/runner/.cache/linphone-ccache
       CCACHE_MAXSIZE: 3G
