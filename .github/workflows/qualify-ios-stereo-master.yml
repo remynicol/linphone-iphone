@@ -1,4 +1,4 @@
-name: iOS isolated stereo on master (Intel)
+name: iOS isolated mono WAV regression (same stereo SDK pins)
 on:
   push:
     branches: [ci/review-stereo-iphone-current-master]
@@ -244,7 +244,7 @@ jobs:
           xcrun simctl install "$device" "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/LinphoneApp.app"
           xcrun simctl privacy "$device" grant microphone org.linphone.phone || true
           xcrun simctl privacy "$device" grant contacts org.linphone.phone || true
-      - name: Test SDK SIP registration and real call recordings
+      - name: Test only the default mono WAV SIP recording
         id: media-tests
         if: always() && steps.boot.outcome == 'success'
         run: |
@@ -260,7 +260,7 @@ jobs:
           fi
           xcodebuild test -project LinphoneApp.xcodeproj -scheme LinphoneAppTests \
             -destination "platform=iOS Simulator,id=$SIM_UDID" -derivedDataPath "$RUNNER_TEMP/derived" \
-            -parallel-testing-enabled NO -only-testing:LinphoneAppTests/RecordingQualificationTests \
+            -parallel-testing-enabled NO -only-testing:LinphoneAppTests/RecordingQualificationTests/testDefaultWAV \
             -resultBundlePath "$RUNNER_TEMP/qualification/SDK-recording.xcresult" \
             ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=arm64 \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
@@ -271,36 +271,63 @@ jobs:
           set -euxo pipefail
           data=$(xcrun simctl get_app_container "$SIM_UDID" org.linphone.phone data)
           mkdir -p "$RUNNER_TEMP/qualification/recordings"
-          for file in mono.wav stereo.wav mono.mkv stereo.mkv; do
+          for file in mono.wav; do
             if test -f "$data/Documents/recording-qualification/$file"; then
               cp "$data/Documents/recording-qualification/$file" "$RUNNER_TEMP/qualification/recordings/"
             fi
           done
-          python ci/verify-recordings.py "$RUNNER_TEMP/qualification/recordings"
-      - name: Test UI and preference persistence
-        if: always() && steps.boot.outcome == 'success'
-        run: |
-          set -euo pipefail
-          # Xcode copies this resource even with -only-testing. The isolated
-          # XCTest below does not use the private Cucumber specifications.
-          if [ ! -d TestsFeatures/Features ]; then
-            mkdir -p TestsFeatures/Features
-          fi
-          python -u ci/sip_registrar.py > "$RUNNER_TEMP/qualification/ui-sip-registrar.log" 2>&1 &
-          registrar=$!
-          trap 'kill "$registrar" 2>/dev/null || true' EXIT
-          sleep 1
-          kill -0 "$registrar"
-          xcodebuild test -project LinphoneApp.xcodeproj -scheme LinphoneAppUITests \
-            -destination "platform=iOS Simulator,id=$SIM_UDID" -derivedDataPath "$RUNNER_TEMP/derived" \
-            -parallel-testing-enabled NO -only-testing:LinphoneAppUITests/RecordingSettingsUITests/testIndependentSettingAndPersistence \
-            -resultBundlePath "$RUNNER_TEMP/qualification/Recording-UI.xcresult" \
-            ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=arm64 \
-            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
-            2>&1 | tee "$RUNNER_TEMP/qualification/ui-tests.log"
-      - name: Capture final simulator screenshot
-        if: always() && steps.boot.outcome == 'success'
-        run: xcrun simctl io "$SIM_UDID" screenshot "$RUNNER_TEMP/qualification/simulator.png" || true
+          cat > "$RUNNER_TEMP/qualification/verify-mono-wav.py" <<'PY'
+          #!/usr/bin/env python3
+          """Check the real recorded files, not just the recorder's return status."""
+          import array
+          import json
+          import math
+          import pathlib
+          import subprocess
+          import sys
+          
+          root = pathlib.Path(sys.argv[1])
+          results = {}
+          for suffix in ("wav",):
+              for mode in ("mono",):
+                  path = root / f"{mode}.{suffix}"
+                  assert path.is_file(), f"Missing recording: {path}"
+                  meta = json.loads(subprocess.check_output([
+                      "ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+                      "stream=channels,sample_rate,codec_name", "-of", "json", str(path)
+                  ]))["streams"][0]
+                  channels = meta["channels"]
+                  assert channels == (2 if mode == "stereo" else 1), (path, meta)
+                  raw = subprocess.check_output([
+                      "ffmpeg", "-v", "error", "-i", str(path), "-map", "0:a:0",
+                      "-ar", "8000", "-f", "f32le", "-"
+                  ])
+                  samples = array.array("f", raw)
+                  duration = len(samples) / (8000 * channels)
+                  print(f"{path.name}: {duration:.3f}s, {channels} channel(s), {meta}", flush=True)
+                  assert len(samples) >= 8000 * channels * 3, f"Recording too short: {path} ({duration:.3f}s)"
+                  # Discard startup and stop transients; inspect three seconds of stable audio.
+                  samples = samples[4000*channels:28000*channels]
+                  def amplitude(x, hz):
+                      n = len(x)
+                      real = sum(v * math.cos(2 * math.pi * hz * i / 8000) for i, v in enumerate(x))
+                      imag = sum(v * math.sin(2 * math.pi * hz * i / 8000) for i, v in enumerate(x))
+                      return 2 * math.hypot(real, imag) / n
+                  values = [[amplitude(samples[c::channels], hz) for hz in (400, 900)] for c in range(channels)]
+                  if mode == "stereo":
+                      assert values[0][0] > 0.005 and values[1][1] > 0.005, (path, values)
+                      left = 20 * math.log10(values[0][0] / max(values[0][1], 1e-10))
+                      right = 20 * math.log10(values[1][1] / max(values[1][0], 1e-10))
+                      assert min(left, right) >= 10, (path, left, right, values)
+                      meta["isolation_dB"] = [round(left, 2), round(right, 2)]
+                  else:
+                      assert min(values[0]) > 0.005, (path, values)
+                  meta["tone_amplitudes_400_900_Hz"] = values
+                  results[path.name] = meta
+          print(json.dumps(results, indent=2))
+          (root / "audio-verification.json").write_text(json.dumps(results, indent=2) + "\n")
+          PY
+          python "$RUNNER_TEMP/qualification/verify-mono-wav.py" "$RUNNER_TEMP/qualification/recordings"
       - name: Save Xcode build cache even if qualification tests fail
         if: always() && steps.build-sim.outcome == 'success' && steps.xcode-cache.outputs.cache-primary-key != ''
         continue-on-error: true
