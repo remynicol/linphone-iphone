@@ -84,11 +84,32 @@ jobs:
           HOMEBREW_NO_INSTALL_UPGRADE: 1
         run: |
           set -euxo pipefail
-          for tool in ninja yasm nasm ccache meson pkgconf autoconf automake libtool gettext doxygen gnu-sed; do
+          # ccache is optional; do not build it and its LLVM dependencies from source.
+          for tool in ninja autoconf automake libtool gnu-sed; do
             brew list --versions "$tool" >/dev/null 2>&1 || brew install "$tool"
           done
           echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
+          printf '%s\n' 'meson==1.12.1 --hash=sha256:930bc7542cbd9f57009e182fd014eba48cf1a0180a7b9006d2d32d8f168d8b02' > "$RUNNER_TEMP/meson-requirement.txt"
+          python -m pip install --require-hashes --only-binary=:all: --no-deps -r "$RUNNER_TEMP/meson-requirement.txt"
+          command -v pkg-config || brew install pkgconf
+          command -v nasm || brew install nasm
+          command -v yasm || brew install yasm
+          brew list --versions gettext >/dev/null 2>&1 || brew install gettext
           echo "$(brew --prefix gettext)/bin" >> "$GITHUB_PATH"
+          dir="$RUNNER_TEMP/qual-doxygen"
+          archive="$dir/doxygen-1.18.0-mac-intel.zip"
+          mkdir -p "$dir"
+          curl --fail --silent --show-error --location --retry 2 --max-time 90 \
+            https://github.com/doxygen/doxygen/releases/download/Release_1_18_0/doxygen-1.18.0-mac-intel.zip -o "$archive"
+          printf '%s  %s\n' 8045d72f6f900fd430042339c1493d6eefcc85a7f990361fb57685682f16a2f9 "$archive" | shasum -a 256 -c -
+          ditto -x -k "$archive" "$dir/extracted"
+          doxygen_bin="$(find "$dir/extracted" -type f -name doxygen -print -quit)"
+          test -x "$doxygen_bin"
+          xcrun lipo "$doxygen_bin" -verify_arch x86_64
+          doxygen_version="$("$doxygen_bin" --version)"
+          printf 'Doxygen version: %s\n' "$doxygen_version"
+          test "$(printf '%s\n' "$doxygen_version" | awk 'NR == 1 {print $1}')" = 1.18.0
+          dirname "$doxygen_bin" >> "$GITHUB_PATH"
       - name: Prepare audio verification tools
         timeout-minutes: 5
         run: |
@@ -134,7 +155,7 @@ jobs:
           p.write_text(s.replace(old, new))
           PY
           export CCACHE_BASEDIR="$RUNNER_TEMP/linphone-sdk"
-          ccache --zero-stats
+          if command -v ccache >/dev/null 2>&1; then ccache --zero-stats; fi
           cmake --preset=ios-sdk -G Ninja -B spm-ios \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DLINPHONESDK_IOS_ARCHS=x86_64 \
@@ -152,7 +173,7 @@ jobs:
           key: ios-spm-v1-macos26-xcode265-intel-simulator-mkv-${{ env.SDK_SHA }}
       - name: Native cache statistics
         if: always() && steps.sdk-cache.outputs.cache-hit != 'true'
-        run: ccache --show-stats || true
+        run: command -v ccache >/dev/null 2>&1 && ccache --show-stats || true
       - name: Save native cache even after failure
         if: always() && steps.native-cache.outputs.cache-primary-key != ''
         uses: actions/cache/save@v4
