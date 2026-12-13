@@ -1,4 +1,4 @@
-name: iOS device packages (stereo and indicator independently)
+name: iOS unsigned stereo device package
 on:
   push:
     branches: [ci/ios-device-recording-packages]
@@ -16,10 +16,7 @@ jobs:
         include:
           - feature: stereo
             app: 566e27e23ef3326334cd67b28285edaf5a22778a
-            sdk: 8dbaed2b68c645d07dae5e3b8c6e5ec2da963fe1
-          - feature: indicator
-            app: 2f1783895edefde3cd304d68f637f21a0fb3eeec
-            sdk: 263c36519097710c8cd60526c87787bbe372ba8d
+            sdk: c80c308a61b435796db6fc79c0760dbdaea219da
     env:
       SDK_SHA: ${{ matrix.sdk }}
       APP_SHA: ${{ matrix.app }}
