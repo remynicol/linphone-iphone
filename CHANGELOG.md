@@ -11,6 +11,11 @@ Group changes to describe their impact on the project, as follows:
 	Security to invite users to upgrade in case of vulnerabilities.
 	
 	
+## [Unreleased]
+
+### Fixed
+- Keep the call screen’s recording indicator and start/stop control in sync with the local recorder.
+
 ## [6.2.3] - 2026-09-08
 
 ### Changed
