@@ -11,6 +11,11 @@ Group changes to describe their impact on the project, as follows:
 	Security to invite users to upgrade in case of vulnerabilities.
 	
 	
+## [Unreleased]
+
+### Added
+- Add **Separate audio channels** under **Settings > Calls > Advanced call settings** for one-to-one call recordings. The local voice is on the left and the remote voice on the right. Recordings are mixed by default.
+
 ## [6.2.3] - 2026-09-08
 
 ### Changed
