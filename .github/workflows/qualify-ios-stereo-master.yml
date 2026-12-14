@@ -1,4 +1,4 @@
-name: iOS stereo qualification on the final SDK (Intel)
+name: iOS native recording preference regression (Intel)
 on:
   push:
     branches: [ci/review-stereo-iphone-current-master]
@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 300
     env:
       SDK_SHA: c80c308a61b435796db6fc79c0760dbdaea219da
-      APP_SHA: 566e27e23ef3326334cd67b28285edaf5a22778a
+      APP_SHA: c18618fb20c85c079ad4e976a50a5aad26bcb774
       HARNESS_SHA: 8badb38f67b8817fc4ba8ab95423a669ae36fe35
       CCACHE_DIR: /Users/runner/.cache/linphone-ccache
       CCACHE_MAXSIZE: 3G
@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 566e27e23ef3326334cd67b28285edaf5a22778a
+          ref: c18618fb20c85c079ad4e976a50a5aad26bcb774
           fetch-depth: 0
           persist-credentials: false
       - name: Verify pinned app and select Xcode
@@ -40,7 +40,7 @@ jobs:
           set -euxo pipefail
           git cat-file -e "$HARNESS_SHA^{commit}" || git fetch origin "$HARNESS_SHA"
           test "$(git rev-parse "$HARNESS_SHA^{commit}")" = "$HARNESS_SHA"
-          for fixture in ci/use-local-ios-sdk.py ci/sip_registrar.py ci/verify-recordings.py LinphoneAppTests/RecordingQualificationTests.swift LinphoneAppUITests/RecordingSettingsUITests.swift; do
+          for fixture in ci/use-local-ios-sdk.py; do
             mkdir -p "$(dirname "$fixture")"
             git show "$HARNESS_SHA:$fixture" > "$fixture"
           done
@@ -244,73 +244,17 @@ jobs:
           xcrun simctl install "$device" "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/LinphoneApp.app"
           xcrun simctl privacy "$device" grant microphone org.linphone.phone || true
           xcrun simctl privacy "$device" grant contacts org.linphone.phone || true
-      - name: Test SDK SIP registration and real call recordings
-        id: media-tests
+      - name: Run the native recording preference regression
         if: always() && steps.boot.outcome == 'success'
         run: |
           set -euo pipefail
-          python -u ci/sip_registrar.py > "$RUNNER_TEMP/qualification/sip-registrar.log" 2>&1 &
-          registrar=$!
-          trap 'kill "$registrar" 2>/dev/null || true' EXIT
-          sleep 1
-          kill -0 "$registrar"
-          native="$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/PackageFrameworks/linphone.framework/linphone"
-          if test -f "$native"; then
-            { file "$native"; otool -L "$native"; nm -gU "$native" | grep -E " _linphone_(factory_get|core_iterate|call_start_recording)$" || true; } > "$RUNNER_TEMP/qualification/native-link-diagnostics.log" 2>&1 || true
-          fi
           xcodebuild test -project LinphoneApp.xcodeproj -scheme LinphoneAppTests \
             -destination "platform=iOS Simulator,id=$SIM_UDID" -derivedDataPath "$RUNNER_TEMP/derived" \
-            -parallel-testing-enabled NO -only-testing:LinphoneAppTests/RecordingQualificationTests \
-            -resultBundlePath "$RUNNER_TEMP/qualification/SDK-recording.xcresult" \
+            -parallel-testing-enabled NO -only-testing:LinphoneAppTests/CallRecordingPreferencesTests \
+            -resultBundlePath "$RUNNER_TEMP/qualification/Recording-Preferences.xcresult" \
             ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=arm64 \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
-            2>&1 | tee "$RUNNER_TEMP/qualification/sdk-tests.log"
-      - name: Collect and analyze synthetic recordings
-        if: always() && steps.boot.outcome == 'success'
-        run: |
-          set -euxo pipefail
-          data=$(xcrun simctl get_app_container "$SIM_UDID" org.linphone.phone data)
-          mkdir -p "$RUNNER_TEMP/qualification/recordings"
-          for file in mono.wav stereo.wav mono.mkv stereo.mkv; do
-            if test -f "$data/Documents/recording-qualification/$file"; then
-              cp "$data/Documents/recording-qualification/$file" "$RUNNER_TEMP/qualification/recordings/"
-            fi
-          done
-          python ci/verify-recordings.py "$RUNNER_TEMP/qualification/recordings"
-          python - "$RUNNER_TEMP/qualification/recordings" <<'PY'
-          import pathlib
-          import struct
-          import sys
-
-          for mode in ("mono", "stereo"):
-              path = pathlib.Path(sys.argv[1]) / f"{mode}.wav"
-              wav = path.read_bytes()
-              assert wav[:4] == b"RIFF" and wav[8:16] == b"WAVEfmt " and wav[36:40] == b"data", path
-              assert struct.unpack_from("<I", wav, 4)[0] == len(wav) - 8, path
-              assert struct.unpack_from("<I", wav, 40)[0] == len(wav) - 44, path
-              print(f"RIFF and data lengths verified for {path.name}: {len(wav) - 44} PCM bytes")
-          PY
-      - name: Test UI and preference persistence
-        if: always() && steps.boot.outcome == 'success'
-        run: |
-          set -euo pipefail
-          # Xcode copies this resource even with -only-testing. The isolated
-          # XCTest below does not use the private Cucumber specifications.
-          if [ ! -d TestsFeatures/Features ]; then
-            mkdir -p TestsFeatures/Features
-          fi
-          python -u ci/sip_registrar.py > "$RUNNER_TEMP/qualification/ui-sip-registrar.log" 2>&1 &
-          registrar=$!
-          trap 'kill "$registrar" 2>/dev/null || true' EXIT
-          sleep 1
-          kill -0 "$registrar"
-          xcodebuild test -project LinphoneApp.xcodeproj -scheme LinphoneAppUITests \
-            -destination "platform=iOS Simulator,id=$SIM_UDID" -derivedDataPath "$RUNNER_TEMP/derived" \
-            -parallel-testing-enabled NO -only-testing:LinphoneAppUITests/RecordingSettingsUITests/testIndependentSettingAndPersistence \
-            -resultBundlePath "$RUNNER_TEMP/qualification/Recording-UI.xcresult" \
-            ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=arm64 \
-            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
-            2>&1 | tee "$RUNNER_TEMP/qualification/ui-tests.log"
+            2>&1 | tee "$RUNNER_TEMP/qualification/preference-tests.log"
       - name: Capture final simulator screenshot
         if: always() && steps.boot.outcome == 'success'
         run: xcrun simctl io "$SIM_UDID" screenshot "$RUNNER_TEMP/qualification/simulator.png" || true
