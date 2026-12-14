@@ -22,8 +22,8 @@ final class CallRecordingIndicatorTests: XCTestCase {
         let config = linphone_core_get_config(core)
         linphone_config_set_int(config, "sip", "guess_hostname", 0)
         linphone_config_set_string(config, "storage", "uri", "null")
-        linphone_core_set_auto_iterate_enabled(core, 0)
-        linphone_core_set_push_notification_enabled(core, 0)
+        linphone_core_enable_auto_iterate(core, 0)
+        linphone_core_enable_push_notification(core, 0)
         linphone_core_enable_ipv6(core, 0)
         linphone_core_enable_video_capture(core, 0)
         linphone_core_enable_video_display(core, 0)
@@ -38,7 +38,7 @@ final class CallRecordingIndicatorTests: XCTestCase {
         XCTAssertEqual(transportStatus, 0)
         XCTAssertEqual(linphone_core_set_primary_contact(core, "sip:\(name)@127.0.0.1"), 0)
         XCTAssertEqual(linphone_core_start(core), 0)
-        linphone_core_set_auto_iterate_enabled(core, 0)
+        linphone_core_enable_auto_iterate(core, 0)
         linphone_core_set_network_reachable(core, 1)
         return core
     }
