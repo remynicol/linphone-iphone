@@ -267,6 +267,7 @@ struct CallView: View {
 			.background(Color.gray900)
 			.onAppear {
 				UIApplication.shared.endEditing()
+				callViewModel.refreshLocalRecordingState()
 				fullscreenVideo = false
 				if geo.size.width < 350 || geo.size.height < 350 {
 					buttonSize = 45.0
