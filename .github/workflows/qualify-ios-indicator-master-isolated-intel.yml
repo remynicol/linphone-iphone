@@ -2,6 +2,7 @@ name: Qualify recorder indicator with current SDK on iPhone simulator
 on:
   push:
     branches: [ci/review-indicator-iphone-current-sdk]
+    paths: ['.github/workflows/qualify-ios-indicator-master-isolated-intel.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +12,7 @@ jobs:
     timeout-minutes: 300
     env:
       SDK_SHA: d8b30675bd56dbcff1ae1cc90a49810a379f1768
-      APP_SHA: 2f1783895edefde3cd304d68f637f21a0fb3eeec
+      APP_SHA: 9856b8a06ba3c6087858bbc0b8725e70197c4f92
       CCACHE_DIR: /Users/runner/.cache/linphone-ccache
       CCACHE_MAXSIZE: 3G
       CMAKE_BUILD_PARALLEL_LEVEL: 3
@@ -26,7 +27,10 @@ jobs:
           set -euxo pipefail
           git fetch origin "$APP_SHA"
           test "$(git rev-parse FETCH_HEAD)" = "$APP_SHA"
-          git checkout "$APP_SHA" -- Linphone/UI/Call/ViewModel/CallViewModel.swift
+          test "$(git show "$APP_SHA:LinphoneAppTests/CallRecordingIndicatorTests.swift" | git hash-object --stdin)" = "$(git rev-parse "$APP_SHA:LinphoneAppTests/CallRecordingIndicatorTests.swift")"
+          git checkout "$APP_SHA" -- Linphone LinphoneApp.xcodeproj LinphoneAppTests/CallRecordingIndicatorTests.swift
+          git diff --exit-code "$APP_SHA" -- LinphoneAppTests/CallRecordingIndicatorTests.swift
+          rm -f LinphoneAppTests/IsolatedRecorderIndicatorTests.swift
           git diff --exit-code "$APP_SHA" -- Linphone LinphoneApp.xcodeproj msgNotificationService linphoneExtension intentsExtension
           test "$(uname -m)" = x86_64
           sudo xcode-select -s /Applications/Xcode_26.5.app/Contents/Developer
@@ -197,7 +201,7 @@ jobs:
           xcrun simctl privacy "$SIM_UDID" grant microphone org.linphone.phone || true
           xcodebuild test -project LinphoneApp.xcodeproj -scheme LinphoneAppTests \
             -destination "platform=iOS Simulator,id=$SIM_UDID" -derivedDataPath "$RUNNER_TEMP/derived" \
-            -parallel-testing-enabled NO -only-testing:LinphoneAppTests/IsolatedRecorderIndicatorTests \
+            -parallel-testing-enabled NO -only-testing:LinphoneAppTests/CallRecordingIndicatorTests \
             -resultBundlePath "$RUNNER_TEMP/qualification/indicator.xcresult" \
             ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES EXCLUDED_ARCHS=arm64 \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
