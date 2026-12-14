@@ -54,6 +54,10 @@ Report a bug :
  - Change the object to [Beta test - Bug report]
  - Send the mail
 
+## Separate-channel call recording
+
+For a one-to-one call, open **Settings > Calls > Advanced call settings** and enable **Separate audio channels**. The recording puts your voice on the left and the other caller’s voice on the right, so you can listen to or transcribe each voice separately. The option is off by default, which mixes both voices. Turning it on does not start recording or change automatic recording.
+
 # Building the application
 
 ## What's new

@@ -89,6 +89,15 @@ class CorePreferences: ObservableObject {
 		}
 	}
 	
+	var callRecordingSeparateChannels: Bool {
+		get {
+			config.getBool(section: "sound", key: "recording_separate_channels", defaultValue: false)
+		}
+		set {
+			config.setBool(section: "sound", key: "recording_separate_channels", value: newValue)
+		}
+	}
+
 	var changeMainColorAllowed: Bool {
 		get {
 			config.getBool(section: "ui", key: "change_main_color_allowed", defaultValue: false)

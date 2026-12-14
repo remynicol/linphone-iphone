@@ -34,6 +34,7 @@ class SettingsViewModel: ObservableObject {
 	@Published var adaptiveRateControl: Bool = false
 	@Published var enableVideo: Bool = false
 	@Published var autoRecord: Bool = false
+	@Published var separateCallRecordingChannels: Bool = false
 	@Published var showVuMeters: Bool = false
 	
 	// Conversations settings
@@ -87,6 +88,7 @@ class SettingsViewModel: ObservableObject {
 			let adaptiveRateControlTmp = core.adaptiveRateControlEnabled
 			let enableVideoTmp = core.videoEnabled
 			let autoRecordTmp = AppServices.corePreferences.automaticallyStartCallRecording
+			let separateCallRecordingChannelsTmp = AppServices.corePreferences.callRecordingSeparateChannels
 			let showVuMetersTmp = AppServices.corePreferences.showMicSpeakerVuMeter
 			
 			let autoDownloadTmp = core.maxSizeForAutoDownloadIncomingFiles == 0
@@ -129,6 +131,7 @@ class SettingsViewModel: ObservableObject {
 				self.adaptiveRateControl = adaptiveRateControlTmp
 				self.enableVideo = enableVideoTmp
 				self.autoRecord = autoRecordTmp
+				self.separateCallRecordingChannels = separateCallRecordingChannelsTmp
 				self.showVuMeters = showVuMetersTmp
 				
 				self.autoDownload = autoDownloadTmp
@@ -435,6 +438,10 @@ class SettingsViewModel: ObservableObject {
 			
 			if AppServices.corePreferences.automaticallyStartCallRecording != self.autoRecord {
 				AppServices.corePreferences.automaticallyStartCallRecording = self.autoRecord
+			}
+
+			if AppServices.corePreferences.callRecordingSeparateChannels != self.separateCallRecordingChannels {
+				AppServices.corePreferences.callRecordingSeparateChannels = self.separateCallRecordingChannels
 			}
 			
 			if AppServices.corePreferences.showMicSpeakerVuMeter != self.showVuMeters {
