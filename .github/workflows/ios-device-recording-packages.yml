@@ -8,7 +8,7 @@ permissions:
 jobs:
   device:
     name: Unsigned iPhone ARM64 (${{ matrix.feature }})
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 180
     strategy:
       fail-fast: false
@@ -38,9 +38,13 @@ jobs:
           test "$(git rev-parse HEAD)" = "$APP_SHA"
           git diff --exit-code "$APP_SHA" HEAD -- Linphone LinphoneApp.xcodeproj msgNotificationService linphoneExtension intentsExtension
           test "$(uname -m)" = arm64
-          sudo xcode-select -s /Applications/Xcode_26.5.app/Contents/Developer
+          if [ -d /Applications/Xcode_26.5.app/Contents/Developer ]; then
+            sudo xcode-select -s /Applications/Xcode_26.5.app/Contents/Developer
+          fi
           xcodebuild -version
-          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 26.5
+          device_sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          build_id="$(xcodebuild -version | awk '/^Build version / {print $3}')"
+          printf '%s\n' "$device_sdk" | grep -Eq '^(26|27)\.[0-9]+([.][0-9]+)?
           probe="$RUNNER_TEMP/iphoneos-arm64-probe"
           printf '%s\n' 'int main(void) { return 0; }' | xcrun --sdk iphoneos clang \
             -target arm64-apple-ios17.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" \
@@ -49,6 +53,7 @@ jobs:
           xcrun vtool -show-build "$probe" | grep -Eq 'platform[[:space:]]+IOS([[:space:]]|$)'
           mkdir -p "$RUNNER_TEMP/qualification"
           printf 'SDK=%s\nAPP=%s\nCI=%s\n' "$SDK_SHA" "$APP_SHA" "$GITHUB_SHA" > "$RUNNER_TEMP/qualification/revisions.txt"
+          printf 'XCODE_BUILD=%s\nIPHONEOS_SDK=%s\n' "$build_id" "$device_sdk" >> "$RUNNER_TEMP/qualification/revisions.txt"
       - name: Load pinned local-SDK project helper
         run: |
           set -euxo pipefail
@@ -69,16 +74,16 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/linphone-sdk/spm-ios/linphone-sdk-swift-ios
-          key: ios-spm-v1-macos26-xcode265-apple-silicon-iphoneos-arm64-mkv-${{ env.SDK_SHA }}
+          key: ios-spm-v1-macos26-xcodebuild-${{ env.DEVICE_XCODE_BUILD }}-apple-silicon-iphoneos-arm64-mkv-${{ env.SDK_SHA }}
       - name: Restore native compilation cache
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         id: native-cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ios-ccache-v1-xcode265-apple-silicon-iphoneos-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ios-ccache-v1-xcodebuild-${{ env.DEVICE_XCODE_BUILD }}-apple-silicon-iphoneos-arm64-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            ios-ccache-v1-xcode265-apple-silicon-iphoneos-arm64-
+            ios-ccache-v1-xcodebuild-${{ env.DEVICE_XCODE_BUILD }}-apple-silicon-iphoneos-arm64-
       - name: Restore third-party Swift dependencies
         id: swiftpm-cache
         continue-on-error: true
@@ -87,7 +92,7 @@ jobs:
           path: |
             ~/Library/Caches/org.swift.swiftpm
             ${{ runner.temp }}/derived/SourcePackages
-          key: ios-swiftpm-v1-xcode265-${{ hashFiles('LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          key: ios-swiftpm-v1-xcodebuild-${{ env.DEVICE_XCODE_BUILD }}-${{ hashFiles('LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
@@ -166,7 +171,208 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/linphone-sdk/spm-ios/linphone-sdk-swift-ios
-          key: ios-spm-v1-macos26-xcode265-apple-silicon-iphoneos-arm64-mkv-${{ env.SDK_SHA }}
+          key: ios-spm-v1-macos26-xcodebuild-${{ env.DEVICE_XCODE_BUILD }}-apple-silicon-iphoneos-arm64-mkv-${{ env.SDK_SHA }}
+      - name: Native cache statistics
+        if: always() && steps.sdk-cache.outputs.cache-hit != 'true'
+        run: if command -v ccache >/dev/null 2>&1; then ccache --show-stats || true; fi
+      - name: Save native cache even after failure
+        if: always() && steps.native-cache.outputs.cache-primary-key != ''
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
+      - name: Use pinned device SDK and resolve other Swift packages
+        id: prepare
+        run: |
+          set -euxo pipefail
+          package="$RUNNER_TEMP/linphone-sdk/spm-ios/linphone-sdk-swift-ios"
+          test -f "$package/Package.swift"
+          grep -F '.binaryTarget(' "$package/Package.swift"
+          ! grep -F 'url:' "$package/Package.swift"
+          python "$RUNNER_TEMP/use-local-ios-sdk.py" "$package"
+          plutil -lint LinphoneApp.xcodeproj/project.pbxproj
+          xcodebuild -project LinphoneApp.xcodeproj -resolvePackageDependencies -scheme Linphone -derivedDataPath "$RUNNER_TEMP/derived" 2>&1 | tee "$RUNNER_TEMP/qualification/package-resolution.log"
+          ! grep -F 'Fetching from https://github.com/BelledonneCommunications/linphone-sdk-swift-ios' "$RUNNER_TEMP/qualification/package-resolution.log"
+      - name: Save SwiftPM dependencies before qualification
+        if: steps.prepare.outcome == 'success' && steps.swiftpm-cache.outputs.cache-hit != 'true' && steps.swiftpm-cache.outputs.cache-primary-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ${{ runner.temp }}/derived/SourcePackages
+          key: ${{ steps.swiftpm-cache.outputs.cache-primary-key }}
+      - name: Build unsigned application for physical iPhone
+        run: |
+          set -euxo pipefail
+          xcodebuild build -project LinphoneApp.xcodeproj -scheme Linphone -configuration Debug \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/derived" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY= CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            2>&1 | tee "$RUNNER_TEMP/qualification/device-build.log"
+      - name: Verify and package physical iPhone application
+        run: |
+          set -euxo pipefail
+          app="$RUNNER_TEMP/derived/Build/Products/Debug-iphoneos/LinphoneApp.app"
+          exe="$app/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
+          test "$(xcrun lipo -archs "$exe")" = arm64
+          xcrun vtool -show-build "$exe" > "$RUNNER_TEMP/qualification/macho-platform.txt"
+          grep -Eq 'platform[[:space:]]+IOS([[:space:]]|$)' "$RUNNER_TEMP/qualification/macho-platform.txt"
+          test ! -f "$app/embedded.mobileprovision"
+          test ! -e "$app/_CodeSignature"
+          out="$RUNNER_TEMP/device-artifact"
+          mkdir -p "$out"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$out/LinphoneApp-iphoneos-arm64-unsigned.zip"
+          cp "$RUNNER_TEMP/qualification/"{macho-platform.txt,revisions.txt} "$out/"
+          printf 'Feature: %s\nUnsigned Debug build. Sign and provision the app and each included extension before installation. Not tested on a physical device.\n' "$FEATURE" > "$out/README.txt"
+          cd "$out"
+          shasum -a 256 LinphoneApp-iphoneos-arm64-unsigned.zip > SHA256SUMS
+      - name: Upload unsigned device application
+        uses: actions/upload-artifact@v4
+        with:
+          name: linphone-iphoneos-arm64-unsigned-${{ matrix.feature }}
+          path: ${{ runner.temp }}/device-artifact/
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphoneos-build-diagnostics-${{ matrix.feature }}
+          path: ${{ runner.temp }}/qualification/
+          retention-days: 14
+          if-no-files-found: warn
+
+          test -n "$build_id"
+          echo "DEVICE_XCODE_BUILD=$build_id" >> "$GITHUB_ENV"
+          echo "DEVICE_SDK_VERSION=$device_sdk" >> "$GITHUB_ENV"
+          probe="$RUNNER_TEMP/iphoneos-arm64-probe"
+          printf '%s\n' 'int main(void) { return 0; }' | xcrun --sdk iphoneos clang \
+            -target arm64-apple-ios17.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" \
+            -x c - -o "$probe"
+          test "$(xcrun lipo -archs "$probe")" = arm64
+          xcrun vtool -show-build "$probe" | grep -Eq 'platform[[:space:]]+IOS([[:space:]]|$)'
+          mkdir -p "$RUNNER_TEMP/qualification"
+          printf 'SDK=%s\nAPP=%s\nCI=%s\n' "$SDK_SHA" "$APP_SHA" "$GITHUB_SHA" > "$RUNNER_TEMP/qualification/revisions.txt"
+      - name: Load pinned local-SDK project helper
+        run: |
+          set -euxo pipefail
+          git cat-file -e "$HARNESS_SHA^{commit}" || git fetch origin "$HARNESS_SHA"
+          test "$(git rev-parse "$HARNESS_SHA^{commit}")" = "$HARNESS_SHA"
+          git show "$HARNESS_SHA:ci/use-local-ios-sdk.py" > "$RUNNER_TEMP/use-local-ios-sdk-full.py"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          p = Path(os.environ["RUNNER_TEMP"]) / "use-local-ios-sdk-full.py"
+          text = p.read_text().replace("D7C158003090B00300F678AF", "D7127F822FE995D400631F65")
+          start = text.index("# The hosted qualification tests")
+          end = text.index("project.write_text(text)", start)
+          p.with_name("use-local-ios-sdk.py").write_text(text[:start] + text[end:])
+          PY
+      - name: Restore exact SDK Swift package
+        id: sdk-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/linphone-sdk/spm-ios/linphone-sdk-swift-ios
+          key: ios-spm-v1-macos26-xcodebuild-${{ env.DEVICE_XCODE_BUILD }}-apple-silicon-iphoneos-arm64-mkv-${{ env.SDK_SHA }}
+      - name: Restore native compilation cache
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        id: native-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ios-ccache-v1-xcodebuild-${{ env.DEVICE_XCODE_BUILD }}-apple-silicon-iphoneos-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ios-ccache-v1-xcodebuild-${{ env.DEVICE_XCODE_BUILD }}-apple-silicon-iphoneos-arm64-
+      - name: Restore third-party Swift dependencies
+        id: swiftpm-cache
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ${{ runner.temp }}/derived/SourcePackages
+          key: ios-swiftpm-v1-xcodebuild-${{ env.DEVICE_XCODE_BUILD }}-${{ hashFiles('LinphoneApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+          architecture: arm64
+      - name: Prepare Python helpers
+        timeout-minutes: 5
+        run: |
+          set -euxo pipefail
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/python" -m pip install --only-binary=:all: --timeout 20 --retries 2 six pystache
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
+      - name: Install SDK build tools on cache miss
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 20
+        env:
+          HOMEBREW_NO_INSTALL_UPGRADE: 1
+        run: |
+          set -euxo pipefail
+          # Meson is Python-only; the current Intel brew formula rebuilds a Python stack.
+          printf '%s\n' 'meson==1.12.1 --hash=sha256:930bc7542cbd9f57009e182fd014eba48cf1a0180a7b9006d2d32d8f168d8b02' > "$RUNNER_TEMP/meson-requirement.txt"
+          "$RUNNER_TEMP/python/bin/python" -m pip install --only-binary=:all: --require-hashes --timeout 20 --retries 2 -r "$RUNNER_TEMP/meson-requirement.txt"
+          test "$("$RUNNER_TEMP/python/bin/meson" --version)" = 1.12.1
+          for tool in ninja yasm nasm pkgconf autoconf automake libtool gettext gnu-sed; do
+            brew list --versions "$tool" >/dev/null 2>&1 || brew install "$tool"
+          done
+          # Swift wrapper generation needs Doxygen XML even without HTML docs.
+          # The official Intel CLI avoids Homebrew rebuilding CMake and fmt.
+          command -v doxygen >/dev/null || brew install doxygen
+          doxygen_bin="$(command -v doxygen)"
+          xcrun lipo "$doxygen_bin" -verify_arch arm64
+          "$doxygen_bin" --version
+          echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix gettext)/bin" >> "$GITHUB_PATH"
+      - name: Clone pinned SDK and compile the device slice
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euxo pipefail
+          git clone https://github.com/remynicol/linphone-sdk.git "$RUNNER_TEMP/linphone-sdk"
+          cd "$RUNNER_TEMP/linphone-sdk"
+          git checkout --detach "$SDK_SHA"
+          test "$(git rev-parse HEAD)" = "$SDK_SHA"
+          git submodule init
+          git config submodule.bcg729.url https://gitlab.linphone.org/BC/public/bcg729.git
+          git config submodule.bcmatroska2.url https://gitlab.linphone.org/BC/public/bcmatroska2.git
+          for attempt in 1 2 3; do
+            if git submodule update --init --recursive --jobs 2; then break; fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep "$((attempt * 30))"
+          done
+          git submodule status --recursive | tee "$RUNNER_TEMP/qualification/submodules.txt"
+          if grep -Eq '^[-+U]' "$RUNNER_TEMP/qualification/submodules.txt"; then exit 1; fi
+          # Preserve HOME in upstream's otherwise sanitized child CMake environment.
+          # This local CI adjustment does not change the contribution source revision.
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("cmake/TasksIOS.cmake")
+          s = p.read_text()
+          old = 'COMMAND env -i "PATH=$ENV{PATH}"'
+          new = old + ' "HOME=$ENV{HOME}" "HOMEBREW_NO_AUTO_UPDATE=1"'
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, new))
+          PY
+          export CCACHE_BASEDIR="$RUNNER_TEMP/linphone-sdk"
+          if command -v ccache >/dev/null 2>&1; then ccache --zero-stats; fi
+          cmake --preset=ios-sdk -G Ninja -B spm-ios \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DLINPHONESDK_IOS_ARCHS=arm64 \
+            -DLINPHONESDK_IOS_PLATFORM=Iphone \
+            -DENABLE_MKV=ON -DENABLE_FAT_BINARY=OFF \
+            -DPython3_EXECUTABLE="$RUNNER_TEMP/python/bin/python" \
+            2>&1 | tee "$RUNNER_TEMP/qualification/sdk-config.log"
+          cmake --build spm-ios --parallel 3 2>&1 | tee "$RUNNER_TEMP/qualification/sdk-build.log"
+          test -f spm-ios/linphone-sdk-swift-ios/Package.swift
+      - name: Save exact SDK before app build
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/linphone-sdk/spm-ios/linphone-sdk-swift-ios
+          key: ios-spm-v1-macos26-xcodebuild-${{ env.DEVICE_XCODE_BUILD }}-apple-silicon-iphoneos-arm64-mkv-${{ env.SDK_SHA }}
       - name: Native cache statistics
         if: always() && steps.sdk-cache.outputs.cache-hit != 'true'
         run: if command -v ccache >/dev/null 2>&1; then ccache --show-stats || true; fi
