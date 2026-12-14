@@ -8,7 +8,7 @@ permissions:
 jobs:
   device:
     name: Unsigned iPhone ARM64 (${{ matrix.feature }})
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 180
     strategy:
       fail-fast: false
@@ -37,7 +37,7 @@ jobs:
           set -euxo pipefail
           test "$(git rev-parse HEAD)" = "$APP_SHA"
           git diff --exit-code "$APP_SHA" HEAD -- Linphone LinphoneApp.xcodeproj msgNotificationService linphoneExtension intentsExtension
-          test "$(uname -m)" = x86_64
+          test "$(uname -m)" = arm64
           sudo xcode-select -s /Applications/Xcode_26.5.app/Contents/Developer
           xcodebuild -version
           test "$(xcrun --sdk iphoneos --show-sdk-version)" = 26.5
@@ -69,16 +69,16 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/linphone-sdk/spm-ios/linphone-sdk-swift-ios
-          key: ios-spm-v1-macos26-xcode265-intel-iphoneos-arm64-mkv-${{ env.SDK_SHA }}
+          key: ios-spm-v1-macos26-xcode265-apple-silicon-iphoneos-arm64-mkv-${{ env.SDK_SHA }}
       - name: Restore native compilation cache
         if: steps.sdk-cache.outputs.cache-hit != 'true'
         id: native-cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ios-ccache-v1-xcode265-intel-iphoneos-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ios-ccache-v1-xcode265-apple-silicon-iphoneos-arm64-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            ios-ccache-v1-xcode265-intel-iphoneos-arm64-
+            ios-ccache-v1-xcode265-apple-silicon-iphoneos-arm64-
       - name: Restore third-party Swift dependencies
         id: swiftpm-cache
         continue-on-error: true
@@ -91,7 +91,7 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-          architecture: x64
+          architecture: arm64
       - name: Prepare Python helpers
         timeout-minutes: 5
         run: |
@@ -115,18 +115,10 @@ jobs:
           done
           # Swift wrapper generation needs Doxygen XML even without HTML docs.
           # The official Intel CLI avoids Homebrew rebuilding CMake and fmt.
-          dir="$RUNNER_TEMP/qual-doxygen"
-          archive="$dir/doxygen-1.18.0-mac-intel.zip"
-          mkdir -p "$dir"
-          curl --fail --silent --show-error --location --retry 4 --retry-all-errors --retry-max-time 150 --max-time 75 \
-            https://github.com/doxygen/doxygen/releases/download/Release_1_18_0/doxygen-1.18.0-mac-intel.zip -o "$archive"
-          printf '%s  %s\n' 8045d72f6f900fd430042339c1493d6eefcc85a7f990361fb57685682f16a2f9 "$archive" | shasum -a 256 -c -
-          ditto -x -k "$archive" "$dir/extracted"
-          doxygen_bin="$(find "$dir/extracted" -type f -name doxygen -print -quit)"
-          test -n "$doxygen_bin" && test -x "$doxygen_bin"
-          xcrun lipo "$doxygen_bin" -verify_arch x86_64
-          test "$("$doxygen_bin" --version | awk '{print $1}')" = 1.18.0
-          dirname "$doxygen_bin" >> "$GITHUB_PATH"
+          command -v doxygen >/dev/null || brew install doxygen
+          doxygen_bin="$(command -v doxygen)"
+          xcrun lipo "$doxygen_bin" -verify_arch arm64
+          "$doxygen_bin" --version
           echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
           echo "$(brew --prefix gettext)/bin" >> "$GITHUB_PATH"
       - name: Clone pinned SDK and compile the device slice
@@ -174,7 +166,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/linphone-sdk/spm-ios/linphone-sdk-swift-ios
-          key: ios-spm-v1-macos26-xcode265-intel-iphoneos-arm64-mkv-${{ env.SDK_SHA }}
+          key: ios-spm-v1-macos26-xcode265-apple-silicon-iphoneos-arm64-mkv-${{ env.SDK_SHA }}
       - name: Native cache statistics
         if: always() && steps.sdk-cache.outputs.cache-hit != 'true'
         run: if command -v ccache >/dev/null 2>&1; then ccache --show-stats || true; fi
