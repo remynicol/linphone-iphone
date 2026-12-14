@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 300
     env:
       SDK_SHA: d8b30675bd56dbcff1ae1cc90a49810a379f1768
-      APP_SHA: 9856b8a06ba3c6087858bbc0b8725e70197c4f92
+      APP_SHA: dad49fb5f1cf566b8ace178e53bd47a3b53803da
       CCACHE_DIR: /Users/runner/.cache/linphone-ccache
       CCACHE_MAXSIZE: 3G
       CMAKE_BUILD_PARALLEL_LEVEL: 3
